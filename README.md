@@ -9,7 +9,7 @@ shapes and no identity of its own — to **inline columns** on the owner's table
 column plus the union of the subtypes' scalar members as nullable columns. This is the owned-type
 inheritance that EF Core [does not support natively](#why-this-exists).
 
-Targets **EF Core 8, 9, and 10**. Provider-agnostic core, validated against **PostgreSQL** (Npgsql)
+Targets **EF Core 8, 9, 10, and 11**. Provider-agnostic core, validated against **PostgreSQL** (Npgsql)
 and **SQLite**.
 
 ## Installing
