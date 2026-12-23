@@ -44,8 +44,7 @@ internal sealed class SubtypeMapping
 
     /// <summary>Whether every constructor takes a value that is not stored, so that value is lost on read.</summary>
     public bool NeedsUnstoredValue => _constructor is null
-        || _constructor.GetParameters().Zip(_constructorParameters)
-            .Any(pair => !pair.First.ParameterType.IsAssignableFrom(pair.Second.MemberType));
+        || !AcceptsMemberTypes(_constructor, _constructorParameters);
 
     /// <summary>The shadow property backing a CLR member of this subtype, or null if not flattened.</summary>
     public string? ShadowNameForMember(string memberName)
@@ -144,19 +143,18 @@ internal sealed class SubtypeMapping
             return (parameterless, Array.Empty<MemberBinding>(), writable);
         }
 
-        // Otherwise pick the greediest constructor whose parameters all match a member by name.
-        var candidate = clrType
+        // Otherwise pick the greediest constructor whose parameters all match a member by name, and by type if one does.
+        var (candidate, ctorParams) = clrType
             .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-            .OrderByDescending(c => c.GetParameters().Length)
-            .FirstOrDefault(c => c.GetParameters().All(p =>
-                p.Name is not null && FindBinding(bindingsByMember, p.Name) is not null));
+            .Select(c => (Constructor: c, Members: c.GetParameters()
+                .Select(p => FindBinding(bindingsByMember, p.Name ?? string.Empty)).OfType<MemberBinding>().ToArray()))
+            .Where(c => c.Members.Length == c.Constructor.GetParameters().Length)
+            .OrderByDescending(c => AcceptsMemberTypes(c.Constructor, c.Members))
+            .ThenByDescending(c => c.Members.Length)
+            .FirstOrDefault();
 
         if (candidate is not null)
         {
-            var ctorParams = candidate.GetParameters()
-                .Select(p => FindBinding(bindingsByMember, p.Name!)!)
-                .ToArray();
-
             var covered = ctorParams.Select(b => b.MemberName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var remaining = writable.Where(b => !covered.Contains(b.MemberName)).ToArray();
             return (candidate, ctorParams, remaining);
@@ -165,6 +163,10 @@ internal sealed class SubtypeMapping
         // No usable constructor: uninitialized object + backing-field writes.
         return (null, Array.Empty<MemberBinding>(), writable);
     }
+
+    private static bool AcceptsMemberTypes(ConstructorInfo constructor, MemberBinding[] members) =>
+        constructor.GetParameters().Zip(members)
+            .All(pair => pair.First.ParameterType.IsAssignableFrom(pair.Second.MemberType));
 
     private static MemberBinding? FindBinding(IReadOnlyDictionary<string, MemberBinding> bindings, string name)
     {

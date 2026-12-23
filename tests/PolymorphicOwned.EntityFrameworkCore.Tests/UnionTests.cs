@@ -287,6 +287,22 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
+    public async Task Reads_a_case_through_the_constructor_that_fits_its_members()
+    {
+        var options = BuildSqlite<LabelledParcelContext>();
+        Flat.Rate rate = new("ten") { Original = 12 };
+        await using (var ctx = new LabelledParcelContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Add(new LabelledParcel { Fee = rate });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var read = new LabelledParcelContext(options);
+        (await read.Set<LabelledParcel>().SingleAsync()).Fee.Value.ShouldBe(rate);
+    }
+
+    [Fact]
     public async Task Reads_a_union_declared_on_a_base_entity()
     {
         var options = BuildSqlite<FragileParcelContext>();
@@ -416,6 +432,9 @@ public sealed class UnionTests : DatabaseTestBase
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
                 .OwnsPolymorphic(t => t.Limit, poly => poly.HasCase<Limit.Daily>("daily")))
             .Message.ShouldContain("'Daily.Count' of the union mapped by 'Tariff.Limit'");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Access, poly => poly.HasCase<Access.Pin>("pin")))
+            .Message.ShouldContain("'Pin.Code' of the union mapped by 'Tariff.Access'");
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
                 .OwnsPolymorphic(t => t.Discount, poly => poly.HasCase<Rebate.Fixed>("fixed")))
             .Message.ShouldContain("'Fixed' of union 'Tariff.Discount' takes a constructor value that is not stored");

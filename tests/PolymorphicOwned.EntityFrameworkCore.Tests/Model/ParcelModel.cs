@@ -173,9 +173,14 @@ public sealed class CustomerContext : DbContext
 
 public union Flat(Flat.Rate)
 {
-    public sealed record Rate
+    public sealed record Rate(string Text)
     {
-        public required string Text { get; init; }
+        public Rate(int text, int original)
+            : this($"{text}/{original}")
+        {
+        }
+
+        public int? Original { get; init; }
     }
 }
 
@@ -243,6 +248,21 @@ public union Limit(Limit.Daily)
     }
 }
 
+public union Access(Access.Pin)
+{
+    public sealed record Pin
+    {
+        private string _code = string.Empty;
+
+        public required string Code
+        {
+            init => _code = value;
+        }
+
+        public string Masked() => new('*', _code.Length);
+    }
+}
+
 public union Rebate(Rebate.Fixed)
 {
     public sealed record Fixed
@@ -293,6 +313,21 @@ public sealed class Tariff
 
     public required Limit Limit { get; set; }
 
+    public required Access Access { get; set; }
+
     public required Rebate Discount { get; set; }
+}
+
+public sealed class LabelledParcelContext : DbContext
+{
+    public LabelledParcelContext(DbContextOptions<LabelledParcelContext> options)
+        : base(options)
+    {
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<LabelledParcel>()
+            .Ignore(p => p.Label)
+            .OwnsPolymorphic(p => p.Fee, poly => poly.HasCase<Flat.Rate>("rate"));
 }
 #endif

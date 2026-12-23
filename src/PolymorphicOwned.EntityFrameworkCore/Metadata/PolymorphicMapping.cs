@@ -15,7 +15,6 @@ internal sealed class PolymorphicMapping
     private readonly PropertyInfo _navigation;
     private readonly Dictionary<Type, SubtypeMapping> _byClrType;
     private readonly Dictionary<string, SubtypeMapping> _byDiscriminator;
-    private readonly Func<string, string> _columnNameOf;
 
     public PolymorphicMapping(
         Type ownerClrType,
@@ -30,7 +29,7 @@ internal sealed class PolymorphicMapping
         IsRequired = isRequired;
         DiscriminatorPropertyName = discriminatorPropertyName;
         Subtypes = subtypes;
-        _columnNameOf = columnNameOf;
+        ColumnNameOf = columnNameOf;
         _byClrType = subtypes.ToDictionary(s => s.ClrType);
         _byDiscriminator = subtypes.ToDictionary(s => s.DiscriminatorValue, StringComparer.Ordinal);
         AllShadowPropertyNames = subtypes
@@ -51,6 +50,8 @@ internal sealed class PolymorphicMapping
     public bool IsUnion => _navigation.PropertyType.IsValueType;
 
     public string DiscriminatorPropertyName { get; }
+
+    public Func<string, string> ColumnNameOf { get; }
 
     public IReadOnlyList<SubtypeMapping> Subtypes { get; }
 
@@ -97,7 +98,7 @@ internal sealed class PolymorphicMapping
 
             var reason = discriminator is not null ? $"'{discriminator}' is not a registered case"
                 : IsRequired ? "it is null, but the property is not nullable"
-                : $"it is null, but column '{_columnNameOf(filled!)}' is not";
+                : $"it is null, but column '{ColumnNameOf(filled!)}' is not";
             throw new InvalidOperationException(
                 $"Cannot read {DescribeColumn(DiscriminatorPropertyName, describeKey)}: {reason}.");
         }
@@ -135,7 +136,7 @@ internal sealed class PolymorphicMapping
     }
 
     private string DescribeColumn(string shadowName, Func<string>? describeKey) =>
-        $"union property '{OwnerClrType.Name}.{NavigationName}', column '{_columnNameOf(shadowName)}'" +
+        $"union property '{OwnerClrType.Name}.{NavigationName}', column '{ColumnNameOf(shadowName)}'" +
         describeKey?.Invoke();
 
     public SubtypeMapping? FindSubtype(Type clrType) =>
