@@ -36,6 +36,12 @@ internal sealed class SubtypeMapping
     /// <summary>Shadow-property-name -> the binding that reads its value from an instance.</summary>
     public IReadOnlyDictionary<string, MemberBinding> ShadowToMember { get; }
 
+    /// <summary>Members that are written to a column but that no constructor or setter restores.</summary>
+    public IEnumerable<string> MembersLostOnRead => ShadowToMember.Values
+        .Except(_constructorParameters)
+        .Except(_memberSetters)
+        .Select(binding => binding.MemberName);
+
     /// <summary>The shadow property backing a CLR member of this subtype, or null if not flattened.</summary>
     public string? ShadowNameForMember(string memberName)
     {

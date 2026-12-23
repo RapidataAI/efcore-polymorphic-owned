@@ -63,6 +63,7 @@ public sealed class GadgetCollapsedContext(DbContextOptions<GadgetCollapsedConte
                 poly.CollapseSharedMembers();
                 poly.HasDerivedType<ColorTag>("color");
                 poly.HasDerivedType<SizeTag>("size");
+                poly.Property(t => ((SizeTag)t!).Value).HasMaxLength(40);
             });
         });
     }

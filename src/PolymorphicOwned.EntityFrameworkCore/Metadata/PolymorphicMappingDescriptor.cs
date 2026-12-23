@@ -52,12 +52,7 @@ internal sealed class PolymorphicMappingDescriptor
             ?? throw new InvalidOperationException(
                 $"Polymorphic navigation '{Navigation}' not found on '{ownerType}'.");
 
-        var subtypes = Subtypes
-            .Select(s => SubtypeMapping.Create(
-                ResolveType(s.ClrType),
-                s.Discriminator,
-                s.Members.ToDictionary(m => m.Member, m => m.Shadow, StringComparer.Ordinal)))
-            .ToArray();
+        var subtypes = Subtypes.Select(s => s.ToRuntime()).ToArray();
 
         var columnNames = model.GetEntityTypes()
             .Where(e => e.ClrType == ownerType)
@@ -74,7 +69,7 @@ internal sealed class PolymorphicMappingDescriptor
             shadowName => columnNames.GetValueOrDefault(shadowName, shadowName));
     }
 
-    private static Type ResolveType(string assemblyQualifiedName) =>
+    internal static Type ResolveType(string assemblyQualifiedName) =>
         Type.GetType(assemblyQualifiedName, throwOnError: true)!;
 }
 
@@ -88,6 +83,11 @@ internal sealed class SubtypeDescriptor
 
     [JsonPropertyName("members")]
     public List<MemberDescriptor> Members { get; set; } = new();
+
+    public SubtypeMapping ToRuntime() => SubtypeMapping.Create(
+        PolymorphicMappingDescriptor.ResolveType(ClrType),
+        Discriminator,
+        Members.ToDictionary(m => m.Member, m => m.Shadow, StringComparer.Ordinal));
 }
 
 internal sealed class MemberDescriptor

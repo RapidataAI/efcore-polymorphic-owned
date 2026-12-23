@@ -87,18 +87,35 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
-    public void Untranslatable_filter_names_the_alternatives()
+    public void Rejects_filters_that_cannot_run_in_the_database()
     {
         using var ctx = new ParcelContext(BuildSqlite<ParcelContext>());
 
-        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Where(p => p.Fee.Price > 1).ToList())
-            .Message.ShouldBe(
-                "Union property 'Parcel.Fee' cannot be translated to SQL in 'Where' this way. Use " +
-                "'x.Fee.Value is TCase', '((TCase)x.Fee.Value).Member', or EF.Property<T>(x, \"<column property>\").");
-        Should.Throw<InvalidOperationException>(() => ctx.Parcels.OrderBy(p => p.Fee.Price).ToList())
-            .Message.ShouldContain("'OrderBy'");
-        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Any(p => p.Fee.Value == null))
-            .Message.ShouldContain("'Any'");
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Where(p => p.Fee.Price > 1).ToList());
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.OrderBy(p => p.Fee.Price).ToList());
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Any(p => p.Fee.Value == null));
+    }
+
+    [Fact]
+    public async Task Projects_with_the_layout_of_each_context()
+    {
+        var collapsed = BuildSqlite<ParcelContext>();
+        var separate = BuildSqlite<FragileParcelContext>();
+        await Seed(collapsed);
+        await using (var ctx = new FragileParcelContext(separate))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Add(new Parcel { Fee = ExpressFee });
+            await ctx.SaveChangesAsync();
+        }
+
+        for (var i = 0; i < 2; i++)
+        {
+            await using var first = new ParcelContext(collapsed);
+            await using var second = new FragileParcelContext(separate);
+            (await first.Parcels.OrderByDescending(p => p.Id).Select(p => p.Fee).FirstAsync()).Value.ShouldBe(ExpressFee);
+            (await second.Parcels.Select(p => p.Fee).SingleAsync()).Value.ShouldBe(ExpressFee);
+        }
     }
 
     [Theory]
@@ -256,36 +273,6 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
-    public async Task SetValues_does_not_copy_the_union()
-    {
-        var options = BuildSqlite<ParcelContext>(snakeCase: true);
-        await Seed(options);
-        await using var ctx = new ParcelContext(options);
-        var tracked = await ctx.Parcels.FirstAsync();
-        var other = new Parcel { Id = tracked.Id, Fee = ExpressFee };
-
-        ctx.Entry(tracked).CurrentValues.SetValues(other);
-        (await ctx.SaveChangesAsync()).ShouldBe(0);
-
-        tracked.Fee = other.Fee;
-        (await ctx.SaveChangesAsync()).ShouldBe(1);
-    }
-
-    [Fact]
-    public async Task Reload_does_not_refresh_the_union()
-    {
-        var options = BuildSqlite<ParcelContext>(snakeCase: true);
-        await Seed(options);
-        await using var ctx = new ParcelContext(options);
-        var tracked = await ctx.Parcels.OrderBy(p => p.Id).FirstAsync();
-        await ctx.Database.ExecuteSqlRawAsync("UPDATE parcels SET flag_b = 1");
-
-        await ctx.Entry(tracked).ReloadAsync();
-
-        tracked.Fee.Value.ShouldBe(StandardFee);
-    }
-
-    [Fact]
     public async Task Replaces_a_hand_written_mapping_without_a_migration()
     {
         await using var union = new ParcelContext(BuildPostgres<ParcelContext>(snakeCase: true));
@@ -336,6 +323,40 @@ public sealed class UnionTests : DatabaseTestBase
             .ShouldContain("already has one");
         ConfigurationError(AddBothCases, parcel => parcel.OwnsPolymorphic(p => p.Fee, AddBothCases))
             .ShouldContain("already has one");
+        ConfigurationError(poly =>
+            {
+                AddBothCases(poly);
+                poly.HasDiscriminatorColumn("FlagC");
+            })
+            .ShouldContain("needs a property 'FlagC'");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Rejects_a_class_hierarchy_that_shares_a_column_with_a_union(bool unionFirst)
+    {
+        var shipment = new ModelBuilder().Entity<LabelledParcel>();
+        Action[] mappings =
+        {
+            () => shipment.OwnsPolymorphic(s => s.Fee, poly => poly.HasCase<Flat.Rate>("rate")),
+            () => shipment.OwnsPolymorphic(s => s.Label, poly => poly.HasDerivedType<TextLabel>("text")),
+        };
+
+        Should.Throw<InvalidOperationException>(() =>
+            {
+                mappings[unionFirst ? 0 : 1]();
+                mappings[unionFirst ? 1 : 0]();
+            })
+            .Message.ShouldContain("needs a property 'Text'");
+    }
+
+    [Fact]
+    public void Rejects_a_member_that_cannot_be_read_back()
+    {
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Amount, poly => poly.HasCase<Money.Net>("net")))
+            .Message.ShouldContain("'Net.Total' on union 'Tariff.Amount' would be stored but not read back");
     }
 
     [Fact]

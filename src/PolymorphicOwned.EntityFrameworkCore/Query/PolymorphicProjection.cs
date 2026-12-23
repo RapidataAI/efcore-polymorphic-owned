@@ -16,7 +16,11 @@ public static class PolymorphicProjection
     /// <summary>Registers a mapping for projection and returns the stable id used in the rewrite.</summary>
     internal static string Register(PolymorphicMapping mapping)
     {
-        var id = $"{mapping.OwnerClrType.FullName}|{mapping.NavigationName}";
+        // Contexts can map the same property differently, so the id includes the column layout.
+        var layout = mapping.Subtypes.SelectMany(s => s.ShadowToMember.Select(column =>
+            $"{s.ClrType.FullName}:{s.DiscriminatorValue}:{column.Value.MemberName}={column.Key}"));
+        var id = $"{mapping.OwnerClrType.FullName}|{mapping.NavigationName}|{mapping.IsRequired}|" +
+            $"{mapping.DiscriminatorPropertyName}|{string.Join("|", layout)}";
         Registry[id] = new Entry(mapping, mapping.AllShadowPropertyNames.ToArray());
         return id;
     }

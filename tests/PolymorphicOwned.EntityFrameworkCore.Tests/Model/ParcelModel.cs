@@ -168,4 +168,50 @@ public sealed class CustomerContext : DbContext
         });
     }
 }
+
+public union Flat(Flat.Rate)
+{
+    public sealed record Rate
+    {
+        public required string Text { get; init; }
+    }
+}
+
+public interface ILabel;
+
+public sealed class TextLabel : ILabel
+{
+    public string Text { get; set; } = string.Empty;
+}
+
+public sealed class LabelledParcel
+{
+    public int Id { get; set; }
+
+    public required Flat Fee { get; set; }
+
+    public ILabel Label { get; set; } = new TextLabel();
+}
+
+public union Money(Money.Net)
+{
+    public sealed record Net
+    {
+        private readonly int _amount;
+
+        public Net(int amount)
+        {
+            _amount = amount;
+        }
+
+        public int Total => _amount;
+    }
+}
+
+public sealed class Tariff
+{
+    public int Id { get; set; }
+
+    public required Money Amount { get; set; }
+}
 #endif

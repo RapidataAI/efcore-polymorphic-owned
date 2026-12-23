@@ -41,36 +41,6 @@ public sealed class PolymorphicProjectionInterceptor : IQueryExpressionIntercept
 
     private sealed class Rewriter(IModel model, PolymorphicModelInfo info) : ExpressionVisitor
     {
-        private static readonly HashSet<string> ProjectingOperators = new(StringComparer.Ordinal)
-        {
-            "Select", "SelectMany", "Join", "LeftJoin", "RightJoin", "FullJoin", "GroupJoin", "GroupBy", "Zip",
-        };
-
-        private string? _translatedOperator;
-
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            if (node.Method.DeclaringType != typeof(Queryable))
-            {
-                return base.VisitMethodCall(node);
-            }
-
-            var outerOperator = _translatedOperator;
-            var arguments = new List<Expression>(node.Arguments.Count);
-            foreach (var argument in node.Arguments)
-            {
-                if (argument is LambdaExpression or UnaryExpression { NodeType: ExpressionType.Quote })
-                {
-                    _translatedOperator = ProjectingOperators.Contains(node.Method.Name) ? null : node.Method.Name;
-                }
-
-                arguments.Add(Visit(argument)!);
-                _translatedOperator = outerOperator;
-            }
-
-            return node.Update(null, arguments);
-        }
-
         protected override Expression VisitMember(MemberExpression node)
         {
             // ((TSub)owner.Nav).Member -> the member's flattened column, so it filters/sorts/projects
@@ -85,14 +55,6 @@ public sealed class PolymorphicProjectionInterceptor : IQueryExpressionIntercept
                 && node.Member is PropertyInfo property
                 && ResolveMapping(node.Expression.Type, property.Name) is { } mapping)
             {
-                if (mapping.IsUnion && _translatedOperator is not null)
-                {
-                    throw new InvalidOperationException(
-                        $"Union property '{mapping.OwnerClrType.Name}.{mapping.NavigationName}' cannot be translated " +
-                        $"to SQL in '{_translatedOperator}' this way. Use 'x.{mapping.NavigationName}.Value is TCase', " +
-                        $"'((TCase)x.{mapping.NavigationName}.Value).Member', or EF.Property<T>(x, \"<column property>\").");
-                }
-
                 var owner = Visit(node.Expression)!;
                 return BuildReconstruction(owner, mapping, node.Type);
             }

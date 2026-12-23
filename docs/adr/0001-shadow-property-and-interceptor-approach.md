@@ -85,8 +85,8 @@ ignored property).
   arbitrary code against the materialized object inside the query is out of scope.
 - Reconstruction uses reflection. Values are read with a cached closed-generic accessor and subtype
   activation is planned once per subtype, but it is reflection nonetheless (not compiled delegates).
-- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means the value
-  object is never populated or persisted.
+- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means a class
+  hierarchy is never populated or persisted, while a union throws (section 5).
 
 ### 4. Projection — `IQueryExpressionInterceptor` (added in 0.2.0)
 
@@ -116,10 +116,6 @@ Both are detected before the projection rewrite so the inner `owner.Nav` isn't t
 reconstruction. What remains out of scope is running logic on the *reconstructed* object in the query
 (method calls, cast-less member access) — that still only exists post-materialization, so the object
 itself is reconstructed only in a final `Select`.
-- Reconstruction uses reflection. Values are read with a cached closed-generic accessor and subtype
-  activation is planned once per subtype, but it is reflection nonetheless (not compiled delegates).
-- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means the value
-  object is never populated or persisted.
 
 ### 5. C# unions (added in 0.4.0)
 

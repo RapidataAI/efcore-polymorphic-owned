@@ -184,7 +184,7 @@ columns, and every column is nullable.
 
 | When | What throws |
 |------|-------------|
-| Building the model | A case is not registered, a registered type is not a case, a case is not a concrete class, a case has a member that cannot be a column, `Property(...)` selects something that is not a column, a collapsed column gets different settings through different cases, or the entity already has a property with the name of a case member or the discriminator. |
+| Building the model | A case is not registered, a registered type is not a case, a case is not a concrete class, a case has a member that cannot be a column, `Property(...)` selects something that is not a column, a collapsed column gets different settings through different cases, a case member could be stored but not read back (a computed property; make it a method), or a case member or the discriminator has the same name as another property of the entity. |
 | Reading | An unknown discriminator, a null discriminator for a non-nullable property, or a null column for a non-nullable member of the stored case. The message names the entity type, property and column, and the row's key when an entity is read (a projection does not select the key). |
 | Saving | A union without a case (`default`), a type derived from a case, or `null` in a non-nullable member. |
 | Reading or saving | The context maps a union, but its options lack `UsePolymorphicOwned()`. Any query or save on that context fails. Design-time tools such as `dotnet ef migrations add` still work. |
@@ -209,7 +209,8 @@ tree, so go through `Value`:
 
 For a nullable union, write `p.Fee!.Value.Value`. A cast alone does not restrict the case when the
 member is collapsed, because the cases share the column; add an `is` check for that. Other uses of
-the union in a filter or sort, such as a computed `p.Fee.Price`, throw and name these alternatives.
+the union in a filter or sort, such as a computed `p.Fee.Price`, cannot run in the database, so EF
+Core throws. Selecting a single case member reads its column as it is, without the checks above.
 
 ## Configuration reference
 

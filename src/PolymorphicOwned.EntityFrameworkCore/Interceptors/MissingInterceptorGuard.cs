@@ -15,15 +15,11 @@ internal sealed class MissingInterceptorGuard :
     IObserver<DiagnosticListener>,
     IObserver<KeyValuePair<string, object?>>
 {
-    private static int _enabled;
+    // Lazy, so a model built concurrently waits until the subscription is in place.
+    private static readonly Lazy<IDisposable> Subscription =
+        new(() => DiagnosticListener.AllListeners.Subscribe(new MissingInterceptorGuard()));
 
-    public static void Enable()
-    {
-        if (Interlocked.Exchange(ref _enabled, 1) == 0)
-        {
-            DiagnosticListener.AllListeners.Subscribe(new MissingInterceptorGuard());
-        }
-    }
+    public static void Enable() => _ = Subscription.Value;
 
     public void OnNext(DiagnosticListener value)
     {

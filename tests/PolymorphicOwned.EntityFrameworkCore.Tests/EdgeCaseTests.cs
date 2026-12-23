@@ -35,6 +35,14 @@ public sealed class EdgeCaseTests(PostgresFixture postgres) : DatabaseTestBase(p
     }
 
     [Fact]
+    public void Collapsed_column_takes_settings_from_any_subtype()
+    {
+        using var ctx = new GadgetCollapsedContext(BuildSqlite<GadgetCollapsedContext>());
+
+        ctx.Model.FindEntityType(typeof(Gadget))!.FindProperty("Value")!.GetMaxLength().ShouldBe(40);
+    }
+
+    [Fact]
     public async Task Shared_member_round_trips_for_both_layouts()
     {
         foreach (var backend in Backends<GadgetContext>())
