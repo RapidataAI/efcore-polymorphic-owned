@@ -17,8 +17,8 @@ public static class PolymorphicProjection
     internal static string Register(PolymorphicMapping mapping)
     {
         // Contexts can map the same property differently, so the id includes the column layout.
-        var layout = mapping.Subtypes.SelectMany(s => s.ShadowToMember.Select(column =>
-            $"{s.ClrType.FullName}:{s.DiscriminatorValue}:{column.Value.MemberName}={column.Key}"));
+        var layout = mapping.Subtypes.Select(s => $"{s.ClrType.FullName}:{s.DiscriminatorValue}:" +
+            string.Join(",", s.ShadowToMember.Select(column => $"{column.Value.MemberName}={column.Key}")));
         var id = $"{mapping.OwnerClrType.FullName}|{mapping.NavigationName}|{mapping.IsRequired}|" +
             $"{mapping.DiscriminatorPropertyName}|{string.Join("|", layout)}";
         Registry[id] = new Entry(mapping, mapping.AllShadowPropertyNames.ToArray());

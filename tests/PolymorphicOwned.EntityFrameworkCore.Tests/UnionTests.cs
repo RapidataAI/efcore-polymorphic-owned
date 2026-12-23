@@ -119,8 +119,8 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Theory]
-    [InlineData("_t = 'pigeon'", "column '_t' (Id = 1): 'pigeon' is not a registered case")]
-    [InlineData("flag_a = NULL", "column 'flag_a' (Id = 1): member 'Standard.FlagA' is not nullable")]
+    [InlineData("_t = 'pigeon'", "column '_t': 'pigeon' is not a registered case")]
+    [InlineData("flag_a = NULL", "column 'flag_a': member 'Standard.FlagA' is not nullable")]
     public async Task Rejects_stored_values_that_do_not_fit_the_union(string change, string expected)
     {
         foreach (var backend in await SeedParcels())
@@ -134,9 +134,15 @@ public sealed class UnionTests : DatabaseTestBase
             tracked.Message.ShouldContain("'Parcel.Fee'");
             tracked.Message.ShouldContain(expected);
 
+            var options = (DbContextOptions<ParcelContext>)ctx.GetService<IDbContextOptions>();
+            await using var sensitive = new ParcelContext(
+                new DbContextOptionsBuilder<ParcelContext>(options).EnableSensitiveDataLogging().Options);
+            (await Should.ThrowAsync<InvalidOperationException>(() => sensitive.Parcels.ToListAsync()))
+                .Message.ShouldContain(expected.Insert(expected.IndexOf(':', StringComparison.Ordinal), " (Id = 1)"));
+
             var projected = await Should.ThrowAsync<InvalidOperationException>(
                 () => ctx.Parcels.Select(p => p.Fee).ToListAsync());
-            projected.Message.ShouldContain(expected.Replace(" (Id = 1)", string.Empty));
+            projected.Message.ShouldContain(expected);
         }
     }
 
@@ -257,6 +263,23 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
+    public async Task Rejects_a_null_discriminator_beside_stored_values()
+    {
+        foreach (var backend in Backends<CustomerContext>())
+        {
+            await using var ctx = backend.NewContext();
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Customers.Add(new Customer { Reward = new Reward.Voucher { Label = "ten" } });
+            await ctx.SaveChangesAsync();
+            await ctx.Customers.ExecuteUpdateAsync(set => set.SetProperty(c => EF.Property<string?>(c, "Reward_type"), (string?)null));
+
+            await using var read = backend.NewContext();
+            (await Should.ThrowAsync<InvalidOperationException>(() => read.Customers.ToListAsync()))
+                .Message.ShouldContain("it is null, but column 'label' is not");
+        }
+    }
+
+    [Fact]
     public async Task Reads_a_union_declared_on_a_base_entity()
     {
         var options = BuildSqlite<FragileParcelContext>();
@@ -352,6 +375,23 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
+    public void Rejects_a_union_that_shares_a_name_with_an_ignored_or_derived_property()
+    {
+        var ignored = new ModelBuilder().Entity<Badge>();
+        ignored.Ignore(b => b.Text);
+        var hierarchy = new ModelBuilder();
+        hierarchy.Entity<NamedCrate>().HasBaseType<Crate>();
+        hierarchy.Entity<NamedCrate>().OwnsPolymorphic(c => c.Label, poly => poly.HasDerivedType<TextLabel>("text"));
+
+        Should.Throw<InvalidOperationException>(() =>
+                ignored.OwnsPolymorphic(b => b.Fee, poly => poly.HasCase<Flat.Rate>("rate")))
+            .Message.ShouldContain("needs a property 'Text'");
+        Should.Throw<InvalidOperationException>(() =>
+                hierarchy.Entity<Crate>().OwnsPolymorphic(c => c.Fee, poly => poly.HasCase<Flat.Rate>("rate")))
+            .Message.ShouldContain("needs a property 'Text'");
+    }
+
+    [Fact]
     public void Rejects_a_member_that_cannot_be_read_back()
     {
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
@@ -360,6 +400,9 @@ public sealed class UnionTests : DatabaseTestBase
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
                 .OwnsPolymorphic(t => t.Weight, poly => poly.HasCase<Weight.Gross>("gross")))
             .Message.ShouldContain("'Gross' of union 'Tariff.Weight' takes a constructor value that is not stored");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Source, poly => poly.HasCase<Source.Web>("web")))
+            .Message.ShouldContain("'Web.Url' of the union mapped by 'Tariff.Source'");
     }
 
     [Fact]

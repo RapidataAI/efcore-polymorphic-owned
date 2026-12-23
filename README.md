@@ -185,7 +185,7 @@ columns, and every column is nullable.
 | When | What throws |
 |------|-------------|
 | Building the model | A case is not registered, a registered type is not a case, a case is not a concrete class, a case has a member that cannot be a column, `Property(...)` selects something that is not a column, a collapsed column gets different settings through different cases, a case member could be stored but not read back (a computed property; make it a method), a case takes a constructor value that is not stored, or a case member or the discriminator has the same name as another property of the entity. |
-| Reading | An unknown discriminator, a null discriminator for a non-nullable property, or a null column for a non-nullable member of the stored case. The message names the entity type, property and column, and the row's key when an entity is read (a projection does not select the key). |
+| Reading | An unknown discriminator, a null discriminator for a non-nullable property or beside stored values, or a null column for a non-nullable member of the stored case. The message names the entity type, property and column. With `EnableSensitiveDataLogging()` it also names the row's key when an entity is read. |
 | Saving | A union without a case (`default`), a type derived from a case, or `null` in a non-nullable member. |
 | Reading or saving | The context maps a union, but its options lack `UsePolymorphicOwned()`. Any query or save on that context fails. Design-time tools such as `dotnet ef migrations add` still work. |
 
@@ -193,9 +193,7 @@ If a column that the model declares `NOT NULL` contains `NULL` anyway (the table
 model), the database provider throws before this library sees the row. Its message names the column;
 `EnableDetailedErrors()` adds the entity type and property when an entity is read.
 
-The key in a read error is a value from your data, and it is included without
-`EnableSensitiveDataLogging()`. The check for `UsePolymorphicOwned()` is set up in `OnModelCreating`, so
-it does not cover a compiled model (`dotnet ef dbcontext optimize`).
+The check for `UsePolymorphicOwned()` is set up in `OnModelCreating`, so it does not cover a compiled model (`dotnet ef dbcontext optimize`).
 
 **Querying.** C# does not allow `p.Fee is DeliveryFee.Express` or a cast of the union in an expression
 tree, so go through `Value`:

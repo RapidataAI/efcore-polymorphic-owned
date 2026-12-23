@@ -120,7 +120,8 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         ownerBuilder.Ignore(Navigation.Name);
 
         var plan = BuildPlan();
-        RejectNameClash(ownerBuilder, plan);
+        var descriptor = ReadDescriptor(ownerBuilder.Metadata.Model);
+        RejectNameClash(ownerBuilder.Metadata, plan, descriptor);
         if (IsUnion)
         {
             RejectSilentlyIgnoredConfiguration(ownerBuilder, plan);
@@ -163,20 +164,21 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             }
         }
 
-        WriteDescriptor(ownerBuilder, plan);
+        WriteDescriptor(ownerBuilder, plan, descriptor);
     }
 
     /// <summary>A union shares its properties with nothing else, whichever is mapped first.</summary>
-    private void RejectNameClash(EntityTypeBuilder ownerBuilder, MappingPlan plan)
+    private void RejectNameClash(IMutableEntityType owner, MappingPlan plan, PolymorphicModelDescriptor descriptor)
     {
-        var owner = ownerBuilder.Metadata;
         var names = plan.ShadowProperties.Select(shadow => shadow.Name).Append(plan.DiscriminatorPropertyName).ToArray();
         var taken = IsUnion
-            ? names.Where(name => owner.FindProperty(name) is not null)
+            ? names.Where(name => owner.FindProperty(name) is not null
+                    || owner.ClrType.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) is not null
+                    || owner.GetDerivedTypes().Any(derived => derived.FindProperty(name) is not null))
                 .Concat(names.GroupBy(name => name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key))
-            : ReadDescriptor(owner.Model).Mappings.Select(mapping => mapping.ToRuntime(owner.Model))
-                .Where(mapping => mapping.IsUnion && mapping.OwnerClrType.IsAssignableFrom(owner.ClrType))
-                .SelectMany(mapping => mapping.AllShadowPropertyNames.Append(mapping.DiscriminatorPropertyName))
+            : descriptor.Mappings
+                .Where(mapping => mapping.IsUnionOn(owner.ClrType))
+                .SelectMany(mapping => mapping.PropertyNames)
                 .Intersect(names, StringComparer.Ordinal);
         if (taken.FirstOrDefault() is { } clash)
         {
@@ -307,10 +309,8 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         return new MappingPlan(discriminatorPropertyName, shadowProperties, subtypeDescriptors);
     }
 
-    private void WriteDescriptor(EntityTypeBuilder ownerBuilder, MappingPlan plan)
+    private void WriteDescriptor(EntityTypeBuilder ownerBuilder, MappingPlan plan, PolymorphicModelDescriptor descriptor)
     {
-        var model = ownerBuilder.Metadata.Model;
-        var descriptor = ReadDescriptor(model);
 
         descriptor.Mappings.Add(new PolymorphicMappingDescriptor
         {
@@ -321,7 +321,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             Subtypes = plan.Subtypes,
         });
 
-        model.SetAnnotation(PolymorphicAnnotations.Mappings, descriptor.Serialize());
+        ownerBuilder.Metadata.Model.SetAnnotation(PolymorphicAnnotations.Mappings, descriptor.Serialize());
     }
 
     private static PolymorphicModelDescriptor ReadDescriptor(IReadOnlyModel model) =>

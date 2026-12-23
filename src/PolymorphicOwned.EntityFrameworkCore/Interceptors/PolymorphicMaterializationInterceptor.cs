@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using PolymorphicOwned.EntityFrameworkCore.Internal;
 using PolymorphicOwned.EntityFrameworkCore.Metadata;
 
@@ -42,8 +43,9 @@ public sealed class PolymorphicMaterializationInterceptor : IMaterializationInte
         MaterializationInterceptionData data,
         Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType entityType) =>
         entityType.FindPrimaryKey() is { } key
-            ? string.Join(", ", key.Properties.Select(p => $"{p.Name} = {ReadShadow(data, entityType, p.Name)}"))
-            : "no key";
+            && data.Context.GetService<ILoggingOptions>().IsSensitiveDataLoggingEnabled
+            ? " (" + string.Join(", ", key.Properties.Select(p => $"{p.Name} = {ReadShadow(data, entityType, p.Name)}")) + ")"
+            : string.Empty;
 
     private static object? ReadShadow(
         MaterializationInterceptionData data,

@@ -45,6 +45,15 @@ internal sealed class PolymorphicMappingDescriptor
     [JsonPropertyName("subtypes")]
     public List<SubtypeDescriptor> Subtypes { get; set; } = new();
 
+    [JsonIgnore]
+    public IEnumerable<string> PropertyNames =>
+        Subtypes.SelectMany(s => s.Members).Select(m => m.Shadow).Append(DiscriminatorProperty);
+
+    public bool IsUnionOn(Type entityType) =>
+        ResolveType(OwnerType) is var owner
+        && owner.IsAssignableFrom(entityType)
+        && owner.GetProperty(Navigation)!.PropertyType.IsValueType;
+
     public PolymorphicMapping ToRuntime(IReadOnlyModel model)
     {
         var ownerType = ResolveType(OwnerType);

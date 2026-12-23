@@ -225,6 +225,37 @@ public union Weight(Weight.Gross)
     }
 }
 
+public union Source(Source.Web)
+{
+    public sealed record Web
+    {
+        private readonly Uri _url = new("https://example.com");
+
+        public Uri Url => _url;
+    }
+}
+
+public sealed class Badge
+{
+    public int Id { get; set; }
+
+    public string? Text { get; set; }
+
+    public required Flat Fee { get; set; }
+}
+
+public class Crate
+{
+    public int Id { get; set; }
+
+    public required Flat Fee { get; set; }
+}
+
+public sealed class NamedCrate : Crate
+{
+    public ILabel Label { get; set; } = new TextLabel();
+}
+
 public sealed class Tariff
 {
     public int Id { get; set; }
@@ -232,5 +263,7 @@ public sealed class Tariff
     public required Money Amount { get; set; }
 
     public required Weight Weight { get; set; }
+
+    public required Source Source { get; set; }
 }
 #endif

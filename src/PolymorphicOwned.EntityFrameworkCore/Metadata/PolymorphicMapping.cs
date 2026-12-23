@@ -89,14 +89,15 @@ internal sealed class PolymorphicMapping
 
         if (subtype is null)
         {
-            if (discriminator is null && !IsRequired)
+            var filled = AllShadowPropertyNames.FirstOrDefault(name => readShadow(name) is not null);
+            if (discriminator is null && !IsRequired && filled is null)
             {
                 return null;
             }
 
-            var reason = discriminator is null
-                ? "it is null, but the property is not nullable"
-                : $"'{discriminator}' is not a registered case";
+            var reason = discriminator is not null ? $"'{discriminator}' is not a registered case"
+                : IsRequired ? "it is null, but the property is not nullable"
+                : $"it is null, but column '{_columnNameOf(filled!)}' is not";
             throw new InvalidOperationException(
                 $"Cannot read {DescribeColumn(DiscriminatorPropertyName, describeKey)}: {reason}.");
         }
@@ -135,7 +136,7 @@ internal sealed class PolymorphicMapping
 
     private string DescribeColumn(string shadowName, Func<string>? describeKey) =>
         $"union property '{OwnerClrType.Name}.{NavigationName}', column '{_columnNameOf(shadowName)}'" +
-        (describeKey is null ? string.Empty : $" ({describeKey()})");
+        describeKey?.Invoke();
 
     public SubtypeMapping? FindSubtype(Type clrType) =>
         _byClrType.TryGetValue(clrType, out var subtype) ? subtype : null;

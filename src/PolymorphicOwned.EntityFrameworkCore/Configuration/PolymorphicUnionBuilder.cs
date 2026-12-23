@@ -88,8 +88,7 @@ public sealed class PolymorphicUnionBuilder<TUnion>
 
             var unmapped = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(member =>
                 !ScalarMemberDiscovery.IsScalar(member.PropertyType)
-                && member.GetIndexParameters().Length == 0
-                && new Internal.MemberBinding(member).CanWrite);
+                && member.GetIndexParameters().Length == 0);
             if (unmapped is not null)
             {
                 throw new InvalidOperationException(
