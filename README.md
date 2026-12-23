@@ -323,7 +323,8 @@ value on `SaveChanges`. So these EF calls do not touch the value itself:
 - `HasData` does not store it. Seed the columns through an anonymous object instead.
 
 The members and discriminator of a union need names that nothing else uses on the entity, its base
-types or its derived types. So an entity can hold two unions only if their case members differ in name.
+types or its derived types. The check only sees what is configured before the union, so register derived
+entity types first. So an entity can hold two unions only if their case members differ in name.
 
 ## Non-goals
 
