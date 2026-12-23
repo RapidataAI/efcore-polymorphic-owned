@@ -175,7 +175,7 @@ modelBuilder.Entity<Parcel>().OwnsPolymorphic(p => p.Fee, poly =>
 With snake_case naming this maps to `fee_type varchar(16) not null`, `price numeric(12,10) not null`,
 `insured boolean null` and `weekend boolean null`. A collapsed member is `NOT NULL` when every case
 has it, it is non-nullable, and the union property is not nullable. Members declared on the union
-itself are not columns.
+itself are not columns. Only public properties of a case are stored, not fields or internal members.
 
 **A nullable union** (`DeliveryFee?`) needs no extra configuration: `null` is stored as all-null
 columns, and every column is nullable.
@@ -190,7 +190,7 @@ columns, and every column is nullable.
 | Reading or saving | The context maps a union, but its options lack `UsePolymorphicOwned()`. Any query or save on that context fails. Design-time tools such as `dotnet ef migrations add` still work. |
 
 If a column that the model declares `NOT NULL` contains `NULL` anyway (the table differs from the
-model), the database provider throws before this library sees the row. Its message names the column;
+model), the database provider throws before this library sees the row. With Npgsql, its message names the column;
 `EnableDetailedErrors()` adds the entity type and property when an entity is read.
 
 The check for `UsePolymorphicOwned()` is set up in `OnModelCreating`, so it does not cover a compiled model (`dotnet ef dbcontext optimize`).
