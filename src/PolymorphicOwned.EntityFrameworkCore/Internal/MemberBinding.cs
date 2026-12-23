@@ -11,6 +11,7 @@ internal sealed class MemberBinding
 {
     private readonly PropertyInfo _property;
     private readonly FieldInfo? _backingField;
+    private bool? _isNonNullable;
 
     public MemberBinding(PropertyInfo property)
     {
@@ -31,6 +32,8 @@ internal sealed class MemberBinding
     public Type MemberType { get; }
 
     public bool CanWrite => _property.CanWrite || _backingField is not null;
+
+    public bool IsNonNullable => _isNonNullable ??= ScalarMemberDiscovery.IsNonNullable(_property);
 
     public object? Read(object instance) => _property.GetValue(instance);
 

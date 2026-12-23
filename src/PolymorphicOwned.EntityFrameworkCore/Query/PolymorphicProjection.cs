@@ -29,13 +29,7 @@ public static class PolymorphicProjection
     public static object? Rebuild(string mappingId, string? discriminator, object?[] values)
     {
         var entry = Registry[mappingId];
-        var subtype = entry.Mapping.ResolveByDiscriminator(discriminator);
-        if (subtype is null)
-        {
-            return null;
-        }
-
-        return subtype.Materialize(shadowName =>
+        return entry.Mapping.Reconstruct(discriminator, shadowName =>
         {
             var index = Array.IndexOf(entry.Order, shadowName);
             return index >= 0 ? values[index] : null;

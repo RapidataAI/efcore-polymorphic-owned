@@ -35,14 +35,23 @@ internal sealed class PolymorphicModelInfo
         {
             foreach (var descriptor in PolymorphicModelDescriptor.Deserialize(json).Mappings)
             {
-                var mapping = descriptor.ToRuntime();
-                if (!byOwner.TryGetValue(mapping.OwnerClrType, out var list))
-                {
-                    list = new List<PolymorphicMapping>();
-                    byOwner.Add(mapping.OwnerClrType, list);
-                }
+                var mapping = descriptor.ToRuntime(model);
 
-                list.Add(mapping);
+                // Without the derived entity types, a union on a base entity would read as its default.
+                var owners = mapping.IsUnion
+                    ? model.GetEntityTypes().Select(e => e.ClrType).Where(mapping.OwnerClrType.IsAssignableFrom).Distinct()
+                    : new[] { mapping.OwnerClrType };
+
+                foreach (var owner in owners)
+                {
+                    if (!byOwner.TryGetValue(owner, out var list))
+                    {
+                        list = new List<PolymorphicMapping>();
+                        byOwner.Add(owner, list);
+                    }
+
+                    list.Add(mapping);
+                }
             }
         }
 

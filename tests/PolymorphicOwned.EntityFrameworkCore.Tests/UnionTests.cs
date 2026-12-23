@@ -1,0 +1,352 @@
+#if NET11_0_OR_GREATER
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+using Microsoft.EntityFrameworkCore.Migrations;
+using PolymorphicOwned.EntityFrameworkCore.Configuration;
+using PolymorphicOwned.EntityFrameworkCore.Tests.Infrastructure;
+using PolymorphicOwned.EntityFrameworkCore.Tests.Model;
+using Shouldly;
+using Xunit;
+
+namespace PolymorphicOwned.EntityFrameworkCore.Tests;
+
+[Collection(PostgresCollection.Name)]
+public sealed class UnionTests : DatabaseTestBase
+{
+    private static readonly DeliveryFee.Standard StandardFee = new() { Price = 1.25m, FlagA = true, FlagB = false };
+    private static readonly DeliveryFee.Express ExpressFee = new() { Price = 9.5m, FlagC = true };
+
+    public UnionTests(PostgresFixture postgres)
+        : base(postgres)
+    {
+    }
+
+    [Fact]
+    public async Task Reads_back_each_case()
+    {
+        foreach (var backend in await SeedParcels())
+        {
+            await using var read = backend.NewContext();
+            var parcels = await read.Parcels.OrderBy(p => p.Id).ToListAsync();
+
+            parcels.Select(p => p.Fee.Value).ShouldBe(new object[] { StandardFee, ExpressFee }, backend.Name);
+            parcels[1].Fee.Price.ShouldBe(9.5m, backend.Name);
+        }
+    }
+
+    [Fact]
+    public async Task Saves_another_case_but_not_an_equal_value()
+    {
+        foreach (var backend in await SeedParcels())
+        {
+            await using (var ctx = backend.NewContext())
+            {
+                var parcel = await ctx.Parcels.OrderBy(p => p.Id).FirstAsync();
+                (await ctx.SaveChangesAsync()).ShouldBe(0, backend.Name);
+
+                parcel.Fee = StandardFee with { };
+                (await ctx.SaveChangesAsync()).ShouldBe(0, backend.Name);
+
+                parcel.Fee = ExpressFee;
+                (await ctx.SaveChangesAsync()).ShouldBe(1, backend.Name);
+            }
+
+            await using var read = backend.NewContext();
+            (await read.Parcels.CountAsync(p => EF.Property<bool?>(p, "FlagA") == null)).ShouldBe(2, backend.Name);
+            (await read.Parcels.OrderBy(p => p.Id).FirstAsync()).Fee.Value.ShouldBe(ExpressFee, backend.Name);
+        }
+    }
+
+    [Fact]
+    public async Task Projects_filters_and_sorts()
+    {
+        foreach (var backend in await SeedParcels())
+        {
+            await using var read = backend.NewContext();
+
+            var projected = await read.Parcels.OrderBy(p => p.Id).Select(p => new { p.Id, p.Fee }).ToListAsync();
+            projected.Select(p => p.Fee.Value).ShouldBe(new object[] { StandardFee, ExpressFee }, backend.Name);
+            (await read.Parcels.OrderBy(p => p.Id).Select(p => p.Fee.Price).ToListAsync())
+                .ShouldBe(new[] { 1.25m, 9.5m }, ignoreOrder: false, backend.Name);
+
+            (await read.Parcels.Where(p => p.Fee.Value is DeliveryFee.Express).Select(p => p.Fee).SingleAsync())
+                .Value.ShouldBe(ExpressFee, backend.Name);
+            (await read.Parcels.SingleAsync(p => ((DeliveryFee.Standard)p.Fee.Value!).FlagA))
+                .Fee.Value.ShouldBe(StandardFee, backend.Name);
+
+            // A collapsed column is shared, so the cast alone does not restrict the case.
+            (await read.Parcels
+                    .Where(p => ((DeliveryFee.Standard)p.Fee.Value!).Price > 1)
+                    .OrderByDescending(p => EF.Property<decimal>(p, "Price"))
+                    .Select(p => EF.Property<decimal>(p, "Price"))
+                    .FirstAsync())
+                .ShouldBe(9.5m, backend.Name);
+        }
+    }
+
+    [Fact]
+    public void Untranslatable_filter_names_the_alternatives()
+    {
+        using var ctx = new ParcelContext(BuildSqlite<ParcelContext>());
+
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Where(p => p.Fee.Price > 1).ToList())
+            .Message.ShouldBe(
+                "Union property 'Parcel.Fee' cannot be translated to SQL in 'Where' this way. Use " +
+                "'x.Fee.Value is TCase', '((TCase)x.Fee.Value).Member', or EF.Property<T>(x, \"<column property>\").");
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.OrderBy(p => p.Fee.Price).ToList())
+            .Message.ShouldContain("'OrderBy'");
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.Any(p => p.Fee.Value == null))
+            .Message.ShouldContain("'Any'");
+    }
+
+    [Theory]
+    [InlineData("_t = 'pigeon'", "column '_t': 'pigeon' is not a registered case")]
+    [InlineData("flag_a = NULL", "column 'flag_a': member 'Standard.FlagA' is not nullable")]
+    public async Task Rejects_stored_values_that_do_not_fit_the_union(string change, string expected)
+    {
+        foreach (var backend in await SeedParcels())
+        {
+            await using var ctx = backend.NewContext();
+#pragma warning disable EF1002 // The fragments are constants of this test.
+            await ctx.Database.ExecuteSqlRawAsync($"UPDATE parcels SET {change} WHERE _t = 'standard'");
+#pragma warning restore EF1002
+
+            var tracked = await Should.ThrowAsync<InvalidOperationException>(() => ctx.Parcels.ToListAsync());
+            tracked.Message.ShouldContain("'Parcel.Fee'");
+            tracked.Message.ShouldContain(expected);
+
+            var projected = await Should.ThrowAsync<InvalidOperationException>(
+                () => ctx.Parcels.Select(p => p.Fee).ToListAsync());
+            projected.Message.ShouldContain(expected);
+        }
+    }
+
+    [Theory]
+    [InlineData("_t", "_t")]
+    [InlineData("price", "Price")]
+    public async Task Rejects_null_in_a_column_that_must_not_be_null(string column, string property)
+    {
+        var options = BuildPostgres<ParcelContext>(snakeCase: true);
+        await Seed(options);
+        await using var ctx = new ParcelContext(
+            new DbContextOptionsBuilder<ParcelContext>(options).EnableDetailedErrors().Options);
+#pragma warning disable EF1002 // The fragments are constants of this test.
+        await ctx.Database.ExecuteSqlRawAsync(
+            $"ALTER TABLE parcels ALTER COLUMN {column} DROP NOT NULL; UPDATE parcels SET {column} = NULL");
+#pragma warning restore EF1002
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => ctx.Parcels.ToListAsync()))
+            .Message.ShouldContain($"'Parcel.{property}'");
+
+        // Without detailed errors the provider reports the column.
+        await using var plain = new ParcelContext(options);
+        (await Should.ThrowAsync<InvalidCastException>(() => plain.Parcels.ToListAsync()))
+            .Message.ShouldContain($"'{column}'");
+    }
+
+    [Fact]
+    public async Task Rejects_a_null_discriminator_for_a_non_nullable_union()
+    {
+        foreach (var backend in await SeedParcels())
+        {
+            await using var ctx = backend.NewContext();
+            var unmatched = ctx.Parcels.LeftJoin(ctx.Parcels, p => p.Id, q => -q.Id, (p, q) => q!.Fee);
+
+            (await Should.ThrowAsync<InvalidOperationException>(() => unmatched.ToListAsync())).Message.ShouldBe(
+                "Cannot read union property 'Parcel.Fee', column '_t': it is null, but the property is not nullable.");
+        }
+    }
+
+    [Fact]
+    public async Task Rejects_a_union_without_a_case()
+    {
+        await using var ctx = new ParcelContext(BuildSqlite<ParcelContext>());
+        ctx.Parcels.Add(new Parcel { Fee = default });
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => ctx.SaveChangesAsync()))
+            .Message.ShouldContain("'Parcel.Fee' holds no case");
+    }
+
+    [Fact]
+    public async Task Rejects_saving_null_in_a_non_nullable_member()
+    {
+        await using var ctx = new CustomerContext(BuildSqlite<CustomerContext>());
+        ctx.Customers.Add(new Customer { Reward = new Reward.Voucher { Label = null! } });
+
+        (await Should.ThrowAsync<InvalidOperationException>(() => ctx.SaveChangesAsync()))
+            .Message.ShouldContain("column 'label': member 'Voucher.Label' is not nullable");
+    }
+
+    [Fact]
+    public async Task Nullable_union_maps_to_null_columns()
+    {
+        foreach (var backend in Backends<CustomerContext>())
+        {
+            var voucher = new Reward.Voucher { Label = "ten" };
+            await using (var ctx = backend.NewContext())
+            {
+                await ctx.Database.EnsureCreatedAsync();
+                ctx.Customers.AddRange(new Customer(), new Customer { Reward = voucher });
+                await ctx.SaveChangesAsync();
+            }
+
+            await using (var ctx = backend.NewContext())
+            {
+                (await ctx.Customers.OrderBy(c => c.Id).Select(c => c.Reward).ToListAsync())
+                    .Select(reward => reward?.Value).ShouldBe(new object?[] { null, voucher }, backend.Name);
+                var match = await ctx.Customers.SingleAsync(c => c.Reward!.Value.Value is Reward.Voucher);
+                match.Reward!.Value.Value.ShouldBe(voucher, backend.Name);
+                match.Reward = null;
+                await ctx.SaveChangesAsync();
+            }
+
+            await using var read = backend.NewContext();
+            (await read.Customers.ToListAsync()).ShouldAllBe(c => c.Reward == null);
+            (await read.Customers.CountAsync(c => EF.Property<string?>(c, "Label") == null)).ShouldBe(2, backend.Name);
+        }
+    }
+
+    [Fact]
+    public async Task Reads_a_union_declared_on_a_base_entity()
+    {
+        var options = BuildSqlite<FragileParcelContext>();
+        await using (var ctx = new FragileParcelContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Add(new FragileParcel { Fee = ExpressFee });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var read = new FragileParcelContext(options);
+        (await read.Parcels.SingleAsync()).ShouldBeOfType<FragileParcel>().Fee.Value.ShouldBe(ExpressFee);
+        (await read.Set<FragileParcel>().Select(p => p.Fee).SingleAsync()).Value.ShouldBe(ExpressFee);
+    }
+
+    [Fact]
+    public async Task SetValues_does_not_copy_the_union()
+    {
+        var options = BuildSqlite<ParcelContext>(snakeCase: true);
+        await Seed(options);
+        await using var ctx = new ParcelContext(options);
+        var tracked = await ctx.Parcels.FirstAsync();
+        var other = new Parcel { Id = tracked.Id, Fee = ExpressFee };
+
+        ctx.Entry(tracked).CurrentValues.SetValues(other);
+        (await ctx.SaveChangesAsync()).ShouldBe(0);
+
+        tracked.Fee = other.Fee;
+        (await ctx.SaveChangesAsync()).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Reload_does_not_refresh_the_union()
+    {
+        var options = BuildSqlite<ParcelContext>(snakeCase: true);
+        await Seed(options);
+        await using var ctx = new ParcelContext(options);
+        var tracked = await ctx.Parcels.OrderBy(p => p.Id).FirstAsync();
+        await ctx.Database.ExecuteSqlRawAsync("UPDATE parcels SET flag_b = 1");
+
+        await ctx.Entry(tracked).ReloadAsync();
+
+        tracked.Fee.Value.ShouldBe(StandardFee);
+    }
+
+    [Fact]
+    public async Task Replaces_a_hand_written_mapping_without_a_migration()
+    {
+        await using var union = new ParcelContext(BuildPostgres<ParcelContext>(snakeCase: true));
+        await using var handWritten =
+            new HandWrittenParcelContext(BuildPostgres<HandWrittenParcelContext>(snakeCase: true));
+
+        var differ = union.GetService<IMigrationsModelDiffer>();
+        var unionModel = union.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+        var handWrittenModel = handWritten.GetService<IDesignTimeModel>().Model.GetRelationalModel();
+        differ.GetDifferences(handWrittenModel, unionModel).ShouldBeEmpty();
+        differ.GetDifferences(unionModel, handWrittenModel).ShouldBeEmpty();
+
+        await union.Database.EnsureCreatedAsync();
+        var columns = await union.Database.SqlQuery<string>(
+            $"""
+            SELECT a.attname || ' ' || format_type(a.atttypid, a.atttypmod)
+                   || CASE WHEN a.attnotnull THEN ' not null' ELSE '' END AS "Value"
+            FROM pg_attribute a
+            WHERE a.attrelid = 'parcels'::regclass AND a.attnum > 0
+            """).ToListAsync();
+        columns.ShouldBe(
+            new[]
+            {
+                "id integer not null",
+                "_t character varying(16) not null",
+                "price numeric(12,10) not null",
+                "flag_a boolean",
+                "flag_b boolean",
+                "flag_c boolean",
+            },
+            ignoreOrder: true);
+    }
+
+    [Fact]
+    public void Rejects_incomplete_or_wrong_configuration()
+    {
+        ConfigurationError(poly => poly.HasCase<DeliveryFee.Standard>("standard"))
+            .ShouldContain("Add HasCase<Express>(...)");
+        ConfigurationError(poly => poly.HasCase<Reward.Voucher>("voucher"))
+            .ShouldContain("is not a case of union");
+        ConfigurationError(poly =>
+            {
+                AddBothCases(poly);
+                poly.Property((Reward.Voucher voucher) => voucher.Label).HasMaxLength(4);
+            })
+            .ShouldContain("'Voucher.Label' is configured on union 'Parcel.Fee'");
+        ConfigurationError(AddBothCases, parcel => parcel.Property<bool>("FlagC"))
+            .ShouldContain("already has one");
+        ConfigurationError(AddBothCases, parcel => parcel.OwnsPolymorphic(p => p.Fee, AddBothCases))
+            .ShouldContain("already has one");
+    }
+
+    private static void AddBothCases(PolymorphicUnionBuilder<DeliveryFee> poly)
+    {
+        poly.HasCase<DeliveryFee.Standard>("standard");
+        poly.HasCase<DeliveryFee.Express>("express");
+    }
+
+    private static string ConfigurationError(
+        Action<PolymorphicUnionBuilder<DeliveryFee>> configure,
+        Action<EntityTypeBuilder<Parcel>>? before = null)
+    {
+        var parcel = new ModelBuilder().Entity<Parcel>();
+        before?.Invoke(parcel);
+        return Should.Throw<InvalidOperationException>(() => parcel.OwnsPolymorphic(p => p.Fee, configure)).Message;
+    }
+
+    private async Task<IReadOnlyList<Backend<ParcelContext>>> SeedParcels()
+    {
+        var backends = Backends<ParcelContext>(snakeCase: true).ToList();
+        foreach (var backend in backends)
+        {
+            await using var ctx = backend.NewContext();
+            await Seed(ctx);
+        }
+
+        return backends;
+    }
+
+    private static async Task Seed(DbContextOptions<ParcelContext> options)
+    {
+        await using var ctx = new ParcelContext(options);
+        await Seed(ctx);
+    }
+
+    private static async Task Seed(ParcelContext ctx)
+    {
+        await ctx.Database.EnsureCreatedAsync();
+        ctx.Parcels.Add(new Parcel { Fee = StandardFee });
+        await ctx.SaveChangesAsync();
+        ctx.Parcels.Add(new Parcel { Fee = ExpressFee });
+        await ctx.SaveChangesAsync();
+    }
+}
+#endif

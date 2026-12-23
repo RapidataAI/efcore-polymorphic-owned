@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace PolymorphicOwned.EntityFrameworkCore.Metadata;
 
@@ -43,7 +45,7 @@ internal sealed class PolymorphicMappingDescriptor
     [JsonPropertyName("subtypes")]
     public List<SubtypeDescriptor> Subtypes { get; set; } = new();
 
-    public PolymorphicMapping ToRuntime()
+    public PolymorphicMapping ToRuntime(IReadOnlyModel model)
     {
         var ownerType = ResolveType(OwnerType);
         var navigation = ownerType.GetProperty(Navigation)
@@ -57,7 +59,19 @@ internal sealed class PolymorphicMappingDescriptor
                 s.Members.ToDictionary(m => m.Member, m => m.Shadow, StringComparer.Ordinal)))
             .ToArray();
 
-        return new PolymorphicMapping(ownerType, navigation, Required, DiscriminatorProperty, subtypes);
+        var columnNames = model.GetEntityTypes()
+            .Where(e => e.ClrType == ownerType)
+            .SelectMany(e => e.GetProperties())
+            .GroupBy(p => p.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().GetColumnName(), StringComparer.Ordinal);
+
+        return new PolymorphicMapping(
+            ownerType,
+            navigation,
+            Required,
+            DiscriminatorProperty,
+            subtypes,
+            shadowName => columnNames.GetValueOrDefault(shadowName, shadowName));
     }
 
     private static Type ResolveType(string assemblyQualifiedName) =>

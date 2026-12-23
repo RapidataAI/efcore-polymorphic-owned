@@ -28,14 +28,9 @@ public sealed class PolymorphicMaterializationInterceptor : IMaterializationInte
         foreach (var mapping in mappings)
         {
             var discriminator = ReadShadow(materializationData, entityType, mapping.DiscriminatorPropertyName) as string;
-            var subtype = mapping.ResolveByDiscriminator(discriminator);
-            if (subtype is null)
-            {
-                mapping.WriteValue(entity, null);
-                continue;
-            }
-
-            var value = subtype.Materialize(shadowName => ReadShadow(materializationData, entityType, shadowName));
+            var value = mapping.Reconstruct(
+                discriminator,
+                shadowName => ReadShadow(materializationData, entityType, shadowName));
             mapping.WriteValue(entity, value);
         }
 

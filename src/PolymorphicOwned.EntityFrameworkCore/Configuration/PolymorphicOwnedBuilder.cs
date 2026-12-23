@@ -29,6 +29,12 @@ public sealed class PolymorphicOwnedBuilder<TValue>
 
     internal PropertyInfo Navigation { get; }
 
+    internal int? DiscriminatorMaxLength { get; set; }
+
+    internal IEnumerable<Type> SubtypeTypes => _subtypes.Select(s => s.Type);
+
+    private bool IsUnion => Navigation.PropertyType.IsValueType;
+
     /// <summary>
     /// Sets the discriminator column/property name. Defaults to <c>&lt;property&gt;_type</c>
     /// (e.g. <c>Discount_type</c>, snake-cased to <c>discount_type</c> when a
@@ -64,7 +70,10 @@ public sealed class PolymorphicOwnedBuilder<TValue>
     /// Configures the column for a specific subtype member, e.g.
     /// <c>poly.Property(d =&gt; ((PercentageDiscount)d).MaxAmount).HasColumnName("max_discount_amount")</c>.
     /// </summary>
-    public PolymorphicMemberBuilder Property(Expression<Func<TValue, object?>> memberSelector)
+    public PolymorphicMemberBuilder Property(Expression<Func<TValue, object?>> memberSelector) =>
+        ConfigureMember(memberSelector);
+
+    internal PolymorphicMemberBuilder ConfigureMember(LambdaExpression memberSelector)
     {
         var (subtype, memberName) = ResolveMember(memberSelector);
         var memberOverride = new MemberOverride { Subtype = subtype, MemberName = memberName };
@@ -110,6 +119,10 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         ownerBuilder.Ignore(Navigation.Name);
 
         var plan = BuildPlan();
+        if (IsUnion)
+        {
+            RejectSilentlyIgnoredConfiguration(ownerBuilder, plan);
+        }
 
         var discriminatorProperty = ownerBuilder.Property<string>(plan.DiscriminatorPropertyName);
         discriminatorProperty.IsRequired(_isRequired);
@@ -118,20 +131,53 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             discriminatorProperty.HasColumnName(_discriminatorColumnName);
         }
 
+        if (DiscriminatorMaxLength is { } maxLength)
+        {
+            discriminatorProperty.HasMaxLength(maxLength);
+        }
+
         foreach (var shadow in plan.ShadowProperties)
         {
             // Shadow types are only known at runtime, so the non-generic overload is required here.
 #pragma warning disable CA2263
             var property = ownerBuilder.Property(shadow.ClrType, shadow.Name);
 #pragma warning restore CA2263
-            property.IsRequired(false); // subtype-specific members are always nullable columns
+            property.IsRequired(shadow.IsRequired);
             if (shadow.ColumnName is not null)
             {
                 property.HasColumnName(shadow.ColumnName);
             }
+
+            foreach (var configureFacet in shadow.Facets)
+            {
+                configureFacet(property);
+            }
         }
 
         WriteDescriptor(ownerBuilder, plan);
+    }
+
+    private void RejectSilentlyIgnoredConfiguration(EntityTypeBuilder ownerBuilder, MappingPlan plan)
+    {
+        var property = $"'{ownerBuilder.Metadata.ClrType.Name}.{Navigation.Name}'";
+        var existing = plan.ShadowProperties.Select(shadow => shadow.Name)
+            .Append(plan.DiscriminatorPropertyName)
+            .FirstOrDefault(name => ownerBuilder.Metadata.FindProperty(name) is not null);
+        if (existing is not null)
+        {
+            throw new InvalidOperationException(
+                $"Union {property} needs a property '{existing}', but the entity type already has one. " +
+                "Rename the case member or the entity property.");
+        }
+
+        var unknown = _overrides.FirstOrDefault(o => !ScalarMemberDiscovery.Discover(o.Subtype)
+            .Any(member => _subtypes.Any(s => s.Type == o.Subtype) && member.Name == o.MemberName));
+        if (unknown is not null)
+        {
+            throw new InvalidOperationException(
+                $"'{unknown.Subtype.Name}.{unknown.MemberName}' is configured on union {property}, " +
+                "but it is not a column of a registered case.");
+        }
     }
 
     private MappingPlan BuildPlan()
@@ -170,19 +216,29 @@ public sealed class PolymorphicOwnedBuilder<TValue>
 
                 var columnOverride = _overrides.FirstOrDefault(o =>
                     o.Subtype == subtype.Type &&
-                    string.Equals(o.MemberName, member.Name, StringComparison.Ordinal))?.ColumnName;
+                    string.Equals(o.MemberName, member.Name, StringComparison.Ordinal) &&
+                    o.ColumnName is not null)?.ColumnName;
 
                 if (!shadowByName.TryGetValue(shadowName, out var existing))
                 {
                     shadowByName[shadowName] = new ShadowProperty(
                         shadowName,
                         ScalarMemberDiscovery.ToNullableShadowType(member.PropertyType),
-                        columnOverride);
+                        columnOverride,
+                        IsRequired: false,
+                        Members: new List<PropertyInfo>(),
+                        Facets: new List<Action<PropertyBuilder>>());
                 }
                 else if (columnOverride is not null && existing.ColumnName is null)
                 {
                     shadowByName[shadowName] = existing with { ColumnName = columnOverride };
                 }
+
+                shadowByName[shadowName].Members.Add(member);
+                shadowByName[shadowName].Facets.AddRange(_overrides
+                    .Where(o => o.Subtype == subtype.Type
+                        && string.Equals(o.MemberName, member.Name, StringComparison.Ordinal))
+                    .SelectMany(o => o.Facets));
 
                 memberDescriptors.Add(new MemberDescriptor { Member = member.Name, Shadow = shadowName });
             }
@@ -195,7 +251,17 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             });
         }
 
-        return new MappingPlan(discriminatorPropertyName, shadowByName.Values.ToArray(), subtypeDescriptors);
+        var shadowProperties = shadowByName.Values.ToArray();
+        if (IsUnion && _isRequired)
+        {
+            shadowProperties = shadowProperties
+                .Select(shadow => shadow.Members.Count(ScalarMemberDiscovery.IsNonNullable) == discovered.Count
+                    ? shadow with { ClrType = shadow.Members[0].PropertyType, IsRequired = true }
+                    : shadow)
+                .ToArray();
+        }
+
+        return new MappingPlan(discriminatorPropertyName, shadowProperties, subtypeDescriptors);
     }
 
     private void WriteDescriptor(EntityTypeBuilder ownerBuilder, MappingPlan plan)
@@ -223,7 +289,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         string memberName) =>
         discovered.Count(s => s.Members.Any(m => string.Equals(m.Name, memberName, StringComparison.Ordinal)));
 
-    private static (Type Subtype, string MemberName) ResolveMember(Expression<Func<TValue, object?>> selector)
+    private static (Type Subtype, string MemberName) ResolveMember(LambdaExpression selector)
     {
         var body = selector.Body;
         while (body is UnaryExpression { NodeType: ExpressionType.Convert } unary)
@@ -247,7 +313,13 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         type.AssemblyQualifiedName
         ?? throw new InvalidOperationException($"Type '{type}' has no assembly-qualified name.");
 
-    private sealed record ShadowProperty(string Name, Type ClrType, string? ColumnName);
+    private sealed record ShadowProperty(
+        string Name,
+        Type ClrType,
+        string? ColumnName,
+        bool IsRequired,
+        List<PropertyInfo> Members,
+        List<Action<PropertyBuilder>> Facets);
 
     private sealed record MappingPlan(
         string DiscriminatorPropertyName,

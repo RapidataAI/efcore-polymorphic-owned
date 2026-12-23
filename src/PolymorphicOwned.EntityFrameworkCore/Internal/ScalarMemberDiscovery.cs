@@ -42,6 +42,12 @@ internal static class ScalarMemberDiscovery
             || t == typeof(byte[]);
     }
 
+    /// <summary>Whether the member is declared non-nullable, reference types included.</summary>
+    public static bool IsNonNullable(PropertyInfo member) =>
+        member.PropertyType.IsValueType
+            ? Nullable.GetUnderlyingType(member.PropertyType) is null
+            : new NullabilityInfoContext().Create(member).ReadState == NullabilityState.NotNull;
+
     /// <summary>
     /// The type used for the shadow property backing a member: a nullable form so the column can
     /// be NULL whenever a different subtype is active. Reference types are already nullable.

@@ -1,0 +1,171 @@
+#if NET11_0_OR_GREATER
+using Microsoft.EntityFrameworkCore;
+
+namespace PolymorphicOwned.EntityFrameworkCore.Tests.Model;
+
+public union DeliveryFee(DeliveryFee.Standard, DeliveryFee.Express)
+{
+    // Computed on the union, so it must not become a column.
+    public decimal Price => this switch
+    {
+        Standard standard => standard.Price,
+        Express express => express.Price,
+    };
+
+    public sealed record Standard
+    {
+        public required decimal Price { get; init; }
+
+        public required bool FlagA { get; init; }
+
+        public required bool FlagB { get; init; }
+    }
+
+    public sealed record Express
+    {
+        public required decimal Price { get; init; }
+
+        public required bool FlagC { get; init; }
+    }
+}
+
+public class Parcel
+{
+    public int Id { get; set; }
+
+    public required DeliveryFee Fee { get; set; }
+}
+
+public sealed class FragileParcel : Parcel
+{
+    public string? Note { get; set; }
+}
+
+public sealed class ParcelContext : DbContext
+{
+    public ParcelContext(DbContextOptions<ParcelContext> options)
+        : base(options)
+    {
+    }
+
+    public DbSet<Parcel> Parcels => Set<Parcel>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Parcel>(parcel =>
+        {
+            parcel.ToTable("parcels");
+            parcel.OwnsPolymorphic(p => p.Fee, poly =>
+            {
+                poly.HasDiscriminatorColumn("_t", maxLength: 16);
+                poly.HasCase<DeliveryFee.Standard>("standard");
+                poly.HasCase<DeliveryFee.Express>("express");
+                poly.CollapseSharedMembers();
+                poly.Property((DeliveryFee.Standard fee) => fee.Price).HasPrecision(12, 10);
+            });
+        });
+    }
+}
+
+public sealed class FragileParcelContext : DbContext
+{
+    public FragileParcelContext(DbContextOptions<FragileParcelContext> options)
+        : base(options)
+    {
+    }
+
+    public DbSet<Parcel> Parcels => Set<Parcel>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Parcel>().OwnsPolymorphic(p => p.Fee, poly =>
+        {
+            poly.HasCase<DeliveryFee.Standard>("standard");
+            poly.HasCase<DeliveryFee.Express>("express");
+        });
+        modelBuilder.Entity<FragileParcel>();
+    }
+}
+
+/// <summary>The same table as <see cref="ParcelContext"/>, mapped by hand through private fields.</summary>
+public sealed class HandWrittenParcelContext : DbContext
+{
+    public HandWrittenParcelContext(DbContextOptions<HandWrittenParcelContext> options)
+        : base(options)
+    {
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<HandWrittenParcel>(parcel =>
+        {
+            parcel.ToTable("parcels");
+            parcel.Property<string>("_type").HasColumnName("_t").HasMaxLength(16);
+            parcel.Property<decimal>("_price").HasColumnName("price").HasPrecision(12, 10);
+            parcel.Property<bool?>("_flagA").HasColumnName("flag_a");
+            parcel.Property<bool?>("_flagB").HasColumnName("flag_b");
+            parcel.Property<bool?>("_flagC").HasColumnName("flag_c");
+        });
+    }
+
+    private sealed class HandWrittenParcel
+    {
+#pragma warning disable CS0169, CS0414
+        private readonly string _type = "standard";
+        private readonly decimal _price;
+        private readonly bool? _flagA;
+        private readonly bool? _flagB;
+        private readonly bool? _flagC;
+#pragma warning restore CS0169, CS0414
+
+        public int Id { get; set; }
+    }
+}
+
+public union Reward(Reward.Voucher, Reward.Points)
+{
+    public sealed record Voucher
+    {
+        public required string Label { get; init; }
+
+        public string? Remark { get; init; }
+    }
+
+    public sealed record Points
+    {
+        public required string Label { get; init; }
+
+        public string? Remark { get; init; }
+
+        public required int Amount { get; init; }
+    }
+}
+
+public sealed class Customer
+{
+    public int Id { get; set; }
+
+    public Reward? Reward { get; set; }
+}
+
+public sealed class CustomerContext : DbContext
+{
+    public CustomerContext(DbContextOptions<CustomerContext> options)
+        : base(options)
+    {
+    }
+
+    public DbSet<Customer> Customers => Set<Customer>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Customer>().OwnsPolymorphic(c => c.Reward, poly =>
+        {
+            poly.HasCase<Reward.Voucher>("voucher");
+            poly.HasCase<Reward.Points>("points");
+            poly.CollapseSharedMembers();
+            poly.Property((Reward.Voucher voucher) => voucher.Label).HasColumnName("label").HasMaxLength(40);
+        });
+    }
+}
+#endif

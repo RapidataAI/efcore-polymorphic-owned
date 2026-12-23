@@ -121,6 +121,18 @@ itself is reconstructed only in a final `Select`.
 - Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means the value
   object is never populated or persisted.
 
+### 5. C# unions (added in 0.4.0)
+
+Unions reuse all of the above. A union is a struct around one case object, so writing unwraps
+`IUnion.Value`, reading passes the rebuilt case to the union's constructor, and `union.Value` is
+treated as the union in the query rewrites. `PolymorphicUnionBuilder` wraps the existing builder. No
+marker is stored in the annotation: a mapped property of a value type is always a union.
+
+Unlike class hierarchies, unions are strict: a stored value that does not fit throws instead of
+becoming `null` or a default. The set of cases is closed and known to the compiler, so such a row is an
+error. For the same reason a column that every case fills can be `NOT NULL`. Class hierarchies keep
+their lenient behaviour, because existing consumers may depend on it.
+
 ## Alternatives considered
 
 - **`IConventionSetPlugin` / model-finalizing convention** to add the shadow properties: viable, but
