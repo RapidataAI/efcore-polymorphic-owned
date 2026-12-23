@@ -26,6 +26,8 @@ public union DeliveryFee(DeliveryFee.Standard, DeliveryFee.Express)
         public required decimal Price { get; init; }
 
         public required bool FlagC { get; init; }
+
+        public static Uri? HelpPage { get; set; }
     }
 }
 

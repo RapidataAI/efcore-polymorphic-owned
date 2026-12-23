@@ -86,7 +86,7 @@ public sealed class PolymorphicUnionBuilder<TUnion>
                     $"Add HasCase<{type.Name}>(...).");
             }
 
-            var unmapped = type.GetProperties().FirstOrDefault(member =>
+            var unmapped = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(member =>
                 !ScalarMemberDiscovery.IsScalar(member.PropertyType)
                 && member.GetIndexParameters().Length == 0
                 && new Internal.MemberBinding(member).CanWrite);

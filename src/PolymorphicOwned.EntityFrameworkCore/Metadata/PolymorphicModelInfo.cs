@@ -17,12 +17,12 @@ internal sealed class PolymorphicModelInfo
     private PolymorphicModelInfo(Dictionary<Type, List<PolymorphicMapping>> byOwner)
     {
         _byOwner = byOwner;
+        FirstUnion = byOwner.Values.SelectMany(mappings => mappings).FirstOrDefault(mapping => mapping.IsUnion);
     }
 
     public bool IsEmpty => _byOwner.Count == 0;
 
-    public PolymorphicMapping? FirstUnion =>
-        _byOwner.Values.SelectMany(mappings => mappings).FirstOrDefault(mapping => mapping.IsUnion);
+    public PolymorphicMapping? FirstUnion { get; }
 
     public static PolymorphicModelInfo For(IReadOnlyModel model) =>
         Cache.GetValue(model, Build);
