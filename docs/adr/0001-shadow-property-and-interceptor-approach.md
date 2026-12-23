@@ -133,6 +133,12 @@ becoming `null` or a default. The set of cases is closed and known to the compil
 error. For the same reason a column that every case fills can be `NOT NULL`. Class hierarchies keep
 their lenient behaviour, because existing consumers may depend on it.
 
+A missing `UsePolymorphicOwned()` must fail too, but model configuration cannot see the context options.
+The first union mapping therefore subscribes to EF Core's public diagnostic events for query
+compilation and saving, which are raised without any interceptor, and throws from there. The
+alternatives were worse: replacing the entity's constructor binding needs internal EF Core API, and a
+service property is set to `null` when an entity is detached.
+
 ## Alternatives considered
 
 - **`IConventionSetPlugin` / model-finalizing convention** to add the shadow properties: viable, but

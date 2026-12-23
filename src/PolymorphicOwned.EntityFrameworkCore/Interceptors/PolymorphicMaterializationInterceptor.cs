@@ -30,12 +30,20 @@ public sealed class PolymorphicMaterializationInterceptor : IMaterializationInte
             var discriminator = ReadShadow(materializationData, entityType, mapping.DiscriminatorPropertyName) as string;
             var value = mapping.Reconstruct(
                 discriminator,
-                shadowName => ReadShadow(materializationData, entityType, shadowName));
+                shadowName => ReadShadow(materializationData, entityType, shadowName),
+                () => DescribeKey(materializationData, entityType));
             mapping.WriteValue(entity, value);
         }
 
         return entity;
     }
+
+    private static string DescribeKey(
+        MaterializationInterceptionData data,
+        Microsoft.EntityFrameworkCore.Metadata.IReadOnlyEntityType entityType) =>
+        entityType.FindPrimaryKey() is { } key
+            ? string.Join(", ", key.Properties.Select(p => $"{p.Name} = {ReadShadow(data, entityType, p.Name)}"))
+            : "no key";
 
     private static object? ReadShadow(
         MaterializationInterceptionData data,

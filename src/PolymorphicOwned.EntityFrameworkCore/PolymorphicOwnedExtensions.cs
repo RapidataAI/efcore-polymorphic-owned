@@ -81,6 +81,7 @@ public static class PolymorphicOwnedExtensions
         var unionBuilder = new PolymorphicUnionBuilder<TUnion>(ResolveNavigation(navigation));
         configure(unionBuilder);
         unionBuilder.Apply(builder);
+        MissingInterceptorGuard.Enable();
         return builder;
     }
 #endif

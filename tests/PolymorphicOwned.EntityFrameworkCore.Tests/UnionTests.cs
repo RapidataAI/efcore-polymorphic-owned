@@ -102,8 +102,8 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Theory]
-    [InlineData("_t = 'pigeon'", "column '_t': 'pigeon' is not a registered case")]
-    [InlineData("flag_a = NULL", "column 'flag_a': member 'Standard.FlagA' is not nullable")]
+    [InlineData("_t = 'pigeon'", "column '_t' (Id = 1): 'pigeon' is not a registered case")]
+    [InlineData("flag_a = NULL", "column 'flag_a' (Id = 1): member 'Standard.FlagA' is not nullable")]
     public async Task Rejects_stored_values_that_do_not_fit_the_union(string change, string expected)
     {
         foreach (var backend in await SeedParcels())
@@ -119,7 +119,7 @@ public sealed class UnionTests : DatabaseTestBase
 
             var projected = await Should.ThrowAsync<InvalidOperationException>(
                 () => ctx.Parcels.Select(p => p.Fee).ToListAsync());
-            projected.Message.ShouldContain(expected);
+            projected.Message.ShouldContain(expected.Replace(" (Id = 1)", string.Empty));
         }
     }
 
@@ -157,6 +157,37 @@ public sealed class UnionTests : DatabaseTestBase
             (await Should.ThrowAsync<InvalidOperationException>(() => unmatched.ToListAsync())).Message.ShouldBe(
                 "Cannot read union property 'Parcel.Fee', column '_t': it is null, but the property is not nullable.");
         }
+    }
+
+    [Fact]
+    public async Task Rejects_reads_and_saves_without_the_interceptors()
+    {
+        var options = BuildPostgres<ParcelContext>(snakeCase: true);
+        await Seed(options);
+        await using var configured = new ParcelContext(options);
+        await using var ctx = new ParcelContext(new DbContextOptionsBuilder<ParcelContext>()
+            .UseNpgsql(configured.Database.GetConnectionString())
+            .UseSnakeCaseNamingConvention()
+            .Options);
+
+        await ShouldNameTheMissingCall(() => ctx.Parcels.ToListAsync());
+        await ShouldNameTheMissingCall(() => ctx.Parcels.AsNoTracking().ToListAsync());
+        await ShouldNameTheMissingCall(() => ctx.Parcels.Select(p => p.Fee).ToListAsync());
+        await ShouldNameTheMissingCall(() => ctx.Parcels.FindAsync(1).AsTask());
+        Should.Throw<InvalidOperationException>(() => ctx.Parcels.AsNoTracking().First())
+            .Message.ShouldContain("UsePolymorphicOwned()");
+        ctx.Parcels.Add(new Parcel { Fee = ExpressFee });
+        await ShouldNameTheMissingCall(() => ctx.SaveChangesAsync());
+
+        // Design-time tools only need the model.
+        ctx.GetService<IMigrationsModelDiffer>()
+            .HasDifferences(null, ctx.GetService<IDesignTimeModel>().Model.GetRelationalModel()).ShouldBeTrue();
+        (await configured.Parcels.CountAsync()).ShouldBe(2);
+
+        static async Task ShouldNameTheMissingCall(Func<Task> action) =>
+            (await Should.ThrowAsync<InvalidOperationException>(action)).Message.ShouldBe(
+                "Union property 'Parcel.Fee' cannot be read or saved, because 'ParcelContext' is missing the " +
+                "interceptors. Call UsePolymorphicOwned() on its options builder.");
     }
 
     [Fact]
@@ -305,6 +336,36 @@ public sealed class UnionTests : DatabaseTestBase
             .ShouldContain("already has one");
         ConfigurationError(AddBothCases, parcel => parcel.OwnsPolymorphic(p => p.Fee, AddBothCases))
             .ShouldContain("already has one");
+    }
+
+    [Fact]
+    public void Rejects_conflicting_settings_for_a_collapsed_column()
+    {
+        ConflictError(standard => standard.HasPrecision(12, 10), express => express.HasPrecision(5, 2))
+            .ShouldContain("'Price' on union 'Parcel.Fee' is configured with different precisions: (12, 10) and (5, 2)");
+        ConflictError(standard => standard.HasMaxLength(4), express => express.HasMaxLength(5))
+            .ShouldContain("different maximum lengths: 4 and 5");
+        ConflictError(standard => standard.HasColumnName("a"), express => express.HasColumnName("b"))
+            .ShouldContain("different column names: a and b");
+
+        new ModelBuilder().Entity<Parcel>().OwnsPolymorphic(p => p.Fee, poly => ConfigurePrice(
+            poly,
+            standard => standard.HasPrecision(12, 10).HasColumnName("a"),
+            express => express.HasPrecision(12, 10).HasMaxLength(4)));
+
+        static string ConflictError(Action<PolymorphicMemberBuilder> standard, Action<PolymorphicMemberBuilder> express) =>
+            ConfigurationError(poly => ConfigurePrice(poly, standard, express));
+
+        static void ConfigurePrice(
+            PolymorphicUnionBuilder<DeliveryFee> poly,
+            Action<PolymorphicMemberBuilder> standard,
+            Action<PolymorphicMemberBuilder> express)
+        {
+            AddBothCases(poly);
+            poly.CollapseSharedMembers();
+            standard(poly.Property((DeliveryFee.Standard fee) => fee.Price));
+            express(poly.Property((DeliveryFee.Express fee) => fee.Price));
+        }
     }
 
     private static void AddBothCases(PolymorphicUnionBuilder<DeliveryFee> poly)

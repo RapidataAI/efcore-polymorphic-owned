@@ -21,6 +21,9 @@ internal sealed class PolymorphicModelInfo
 
     public bool IsEmpty => _byOwner.Count == 0;
 
+    public PolymorphicMapping? FirstUnion =>
+        _byOwner.Values.SelectMany(mappings => mappings).FirstOrDefault(mapping => mapping.IsUnion);
+
     public static PolymorphicModelInfo For(IReadOnlyModel model) =>
         Cache.GetValue(model, Build);
 

@@ -1,6 +1,3 @@
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Metadata.Builders;
-
 namespace PolymorphicOwned.EntityFrameworkCore.Configuration;
 
 /// <summary>
@@ -26,16 +23,14 @@ public sealed class PolymorphicMemberBuilder
     /// <summary>Sets the maximum length of the column.</summary>
     public PolymorphicMemberBuilder HasMaxLength(int maxLength)
     {
-        _override.Facets.Add(property => property.HasMaxLength(maxLength));
+        _override.MaxLength = maxLength;
         return this;
     }
 
     /// <summary>Sets the precision and scale of the column.</summary>
     public PolymorphicMemberBuilder HasPrecision(int precision, int? scale = null)
     {
-        _override.Facets.Add(property => _ = scale is { } digits
-            ? property.HasPrecision(precision, digits)
-            : property.HasPrecision(precision));
+        _override.Precision = (precision, scale);
         return this;
     }
 }
@@ -49,5 +44,7 @@ internal sealed class MemberOverride
 
     public string? ColumnName { get; set; }
 
-    public List<Action<PropertyBuilder>> Facets { get; } = new();
+    public int? MaxLength { get; set; }
+
+    public (int Precision, int? Scale)? Precision { get; set; }
 }

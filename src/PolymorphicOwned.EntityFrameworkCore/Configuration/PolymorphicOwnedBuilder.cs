@@ -148,9 +148,19 @@ public sealed class PolymorphicOwnedBuilder<TValue>
                 property.HasColumnName(shadow.ColumnName);
             }
 
-            foreach (var configureFacet in shadow.Facets)
+            foreach (var memberOverride in shadow.Overrides)
             {
-                configureFacet(property);
+                if (memberOverride.MaxLength is { } length)
+                {
+                    property.HasMaxLength(length);
+                }
+
+                if (memberOverride.Precision is var (precision, scale))
+                {
+                    _ = scale is { } digits
+                        ? property.HasPrecision(precision, digits)
+                        : property.HasPrecision(precision);
+                }
             }
         }
 
@@ -177,6 +187,24 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             throw new InvalidOperationException(
                 $"'{unknown.Subtype.Name}.{unknown.MemberName}' is configured on union {property}, " +
                 "but it is not a column of a registered case.");
+        }
+
+        foreach (var shadow in plan.ShadowProperties)
+        {
+            RejectConflict(shadow, "column names", o => o.ColumnName);
+            RejectConflict(shadow, "maximum lengths", o => o.MaxLength);
+            RejectConflict(shadow, "precisions", o => o.Precision);
+        }
+
+        void RejectConflict(ShadowProperty shadow, string setting, Func<MemberOverride, object?> read)
+        {
+            var values = shadow.Overrides.Select(read).OfType<object>().Distinct().ToArray();
+            if (values.Length > 1)
+            {
+                throw new InvalidOperationException(
+                    $"The column of '{shadow.Name}' on union {property} is configured with different {setting}: " +
+                    $"{string.Join(" and ", values)}. The cases share this column, so configure it once.");
+            }
         }
     }
 
@@ -227,7 +255,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
                         columnOverride,
                         IsRequired: false,
                         Members: new List<PropertyInfo>(),
-                        Facets: new List<Action<PropertyBuilder>>());
+                        Overrides: new List<MemberOverride>());
                 }
                 else if (columnOverride is not null && existing.ColumnName is null)
                 {
@@ -235,10 +263,8 @@ public sealed class PolymorphicOwnedBuilder<TValue>
                 }
 
                 shadowByName[shadowName].Members.Add(member);
-                shadowByName[shadowName].Facets.AddRange(_overrides
-                    .Where(o => o.Subtype == subtype.Type
-                        && string.Equals(o.MemberName, member.Name, StringComparison.Ordinal))
-                    .SelectMany(o => o.Facets));
+                shadowByName[shadowName].Overrides.AddRange(_overrides.Where(o =>
+                    o.Subtype == subtype.Type && string.Equals(o.MemberName, member.Name, StringComparison.Ordinal)));
 
                 memberDescriptors.Add(new MemberDescriptor { Member = member.Name, Shadow = shadowName });
             }
@@ -319,7 +345,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         string? ColumnName,
         bool IsRequired,
         List<PropertyInfo> Members,
-        List<Action<PropertyBuilder>> Facets);
+        List<MemberOverride> Overrides);
 
     private sealed record MappingPlan(
         string DiscriminatorPropertyName,

@@ -76,7 +76,10 @@ internal sealed class PolymorphicMapping
     /// <summary>
     /// Rebuilds the value from its columns. A union never falls back to null or a default member value.
     /// </summary>
-    public object? Reconstruct(string? discriminator, Func<string, object?> readShadow)
+    public object? Reconstruct(
+        string? discriminator,
+        Func<string, object?> readShadow,
+        Func<string>? describeKey = null)
     {
         var subtype = ResolveByDiscriminator(discriminator);
         if (!IsUnion)
@@ -91,13 +94,15 @@ internal sealed class PolymorphicMapping
                 return null;
             }
 
-            throw new InvalidOperationException(discriminator is null
-                ? $"Cannot read {DescribeColumn(DiscriminatorPropertyName)}: it is null, but the property is not nullable."
-                : $"Cannot read {DescribeColumn(DiscriminatorPropertyName)}: '{discriminator}' is not a registered case.");
+            var reason = discriminator is null
+                ? "it is null, but the property is not nullable"
+                : $"'{discriminator}' is not a registered case";
+            throw new InvalidOperationException(
+                $"Cannot read {DescribeColumn(DiscriminatorPropertyName, describeKey)}: {reason}.");
         }
 
         var value = subtype.Materialize(shadowName =>
-            RequireValue(subtype, shadowName, readShadow(shadowName)));
+            RequireValue(subtype, shadowName, readShadow(shadowName), describeKey));
         return Activator.CreateInstance(
             Nullable.GetUnderlyingType(_navigation.PropertyType) ?? _navigation.PropertyType, value);
     }
@@ -114,18 +119,23 @@ internal sealed class PolymorphicMapping
         return IsUnion ? RequireValue(subtype, shadowName, member) : member;
     }
 
-    private object? RequireValue(SubtypeMapping subtype, string shadowName, object? value)
+    private object? RequireValue(
+        SubtypeMapping subtype,
+        string shadowName,
+        object? value,
+        Func<string>? describeKey = null)
     {
         var binding = subtype.ShadowToMember[shadowName];
         return value is null && binding.IsNonNullable
             ? throw new InvalidOperationException(
-                $"Null value for {DescribeColumn(shadowName)}: member " +
+                $"Null value for {DescribeColumn(shadowName, describeKey)}: member " +
                 $"'{subtype.ClrType.Name}.{binding.MemberName}' is not nullable.")
             : value;
     }
 
-    private string DescribeColumn(string shadowName) =>
-        $"union property '{OwnerClrType.Name}.{NavigationName}', column '{_columnNameOf(shadowName)}'";
+    private string DescribeColumn(string shadowName, Func<string>? describeKey) =>
+        $"union property '{OwnerClrType.Name}.{NavigationName}', column '{_columnNameOf(shadowName)}'" +
+        (describeKey is null ? string.Empty : $" ({describeKey()})");
 
     public SubtypeMapping? FindSubtype(Type clrType) =>
         _byClrType.TryGetValue(clrType, out var subtype) ? subtype : null;
