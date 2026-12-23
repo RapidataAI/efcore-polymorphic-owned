@@ -42,6 +42,9 @@ internal sealed class SubtypeMapping
         .Except(_memberSetters)
         .Select(binding => binding.MemberName);
 
+    /// <summary>Whether every constructor takes a value that is not stored, so that value is lost on read.</summary>
+    public bool NeedsUnstoredValue => _constructor is null && FindParameterlessConstructor(ClrType) is null;
+
     /// <summary>The shadow property backing a CLR member of this subtype, or null if not flattened.</summary>
     public string? ShadowNameForMember(string memberName)
     {
@@ -128,11 +131,7 @@ internal sealed class SubtypeMapping
         var writable = bindingsByMember.Values.Where(b => b.CanWrite).ToArray();
 
         // A parameterless constructor + writable members is the simplest, most predictable path.
-        var parameterless = clrType.GetConstructor(
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            Type.EmptyTypes,
-            modifiers: null);
+        var parameterless = FindParameterlessConstructor(clrType);
 
         if (parameterless is not null && writable.Length == bindingsByMember.Count)
         {
@@ -165,6 +164,13 @@ internal sealed class SubtypeMapping
         // No usable constructor: uninitialized object + backing-field writes.
         return (null, Array.Empty<MemberBinding>(), writable);
     }
+
+    private static ConstructorInfo? FindParameterlessConstructor(Type clrType) =>
+        clrType.GetConstructor(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            binder: null,
+            Type.EmptyTypes,
+            modifiers: null);
 
     private static MemberBinding? FindBinding(IReadOnlyDictionary<string, MemberBinding> bindings, string name)
     {

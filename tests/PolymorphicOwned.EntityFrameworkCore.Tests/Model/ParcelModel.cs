@@ -210,10 +210,27 @@ public union Money(Money.Net)
     }
 }
 
+public union Weight(Weight.Gross)
+{
+    public sealed record Gross
+    {
+        private readonly int _grams;
+
+        public Gross(int grams)
+        {
+            _grams = grams;
+        }
+
+        public int InGrams() => _grams;
+    }
+}
+
 public sealed class Tariff
 {
     public int Id { get; set; }
 
     public required Money Amount { get; set; }
+
+    public required Weight Weight { get; set; }
 }
 #endif

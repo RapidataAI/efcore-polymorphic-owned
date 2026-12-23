@@ -357,6 +357,9 @@ public sealed class UnionTests : DatabaseTestBase
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
                 .OwnsPolymorphic(t => t.Amount, poly => poly.HasCase<Money.Net>("net")))
             .Message.ShouldContain("'Net.Total' on union 'Tariff.Amount' would be stored but not read back");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Weight, poly => poly.HasCase<Weight.Gross>("gross")))
+            .Message.ShouldContain("'Gross' of union 'Tariff.Weight' takes a constructor value that is not stored");
     }
 
     [Fact]

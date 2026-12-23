@@ -197,6 +197,13 @@ public sealed class PolymorphicOwnedBuilder<TValue>
                     $"'{subtype.ClrType.Name}.{lost}' on union {property} would be stored but not read back: it has " +
                     "no setter and no matching constructor parameter. Make it a method if it is computed.");
             }
+
+            if (subtype.NeedsUnstoredValue)
+            {
+                throw new InvalidOperationException(
+                    $"Case '{subtype.ClrType.Name}' of union {property} takes a constructor value that is not stored. " +
+                    "It needs a parameterless constructor, or one whose parameters all match a member by name.");
+            }
         }
 
         var unknown = _overrides.FirstOrDefault(o =>
