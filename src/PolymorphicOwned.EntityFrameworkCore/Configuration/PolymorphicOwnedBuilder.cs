@@ -170,10 +170,12 @@ public sealed class PolymorphicOwnedBuilder<TValue>
     /// <summary>A union shares its properties with nothing else, whichever is mapped first.</summary>
     private void RejectNameClash(IMutableEntityType owner, MappingPlan plan, PolymorphicModelDescriptor descriptor)
     {
+        const BindingFlags instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         var names = plan.ShadowProperties.Select(shadow => shadow.Name).Append(plan.DiscriminatorPropertyName).ToArray();
         var taken = IsUnion
             ? names.Where(name => owner.FindProperty(name) is not null
-                    || owner.ClrType.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) is not null
+                    || owner.ClrType.GetProperty(name, instance) is not null
+                    || owner.ClrType.GetField(name, instance) is not null
                     || owner.GetDerivedTypes().Any(derived => derived.FindProperty(name) is not null))
                 .Concat(names.GroupBy(name => name, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key))
             : descriptor.Mappings
@@ -204,7 +206,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
             {
                 throw new InvalidOperationException(
                     $"Case '{subtype.ClrType.Name}' of union {property} takes a constructor value that is not stored. " +
-                    "It needs a parameterless constructor, or one whose parameters all match a member by name.");
+                    "It needs a parameterless constructor, or one whose parameters all match a member by name and type.");
             }
         }
 

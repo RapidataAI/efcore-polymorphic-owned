@@ -39,7 +39,8 @@ internal sealed class MissingInterceptorGuard :
 
         var union = PolymorphicModelInfo.For(context.Model).FirstUnion;
         if (union is not null
-            && !context.GetService<IEnumerable<ISingletonInterceptor>>().OfType<PolymorphicMaterializationInterceptor>().Any())
+            && context.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.Interceptors?
+                .Contains(PolymorphicOwnedExtensions.SaveChangesInterceptor) != true)
         {
             throw new InvalidOperationException(
                 $"Union property '{union.OwnerClrType.Name}.{union.NavigationName}' cannot be read or saved, because " +

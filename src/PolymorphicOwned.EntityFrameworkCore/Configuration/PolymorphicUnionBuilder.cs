@@ -86,14 +86,15 @@ public sealed class PolymorphicUnionBuilder<TUnion>
                     $"Add HasCase<{type.Name}>(...).");
             }
 
-            var unmapped = type.GetProperties(BindingFlags.Public | BindingFlags.Instance).FirstOrDefault(member =>
-                !ScalarMemberDiscovery.IsScalar(member.PropertyType)
-                && member.GetIndexParameters().Length == 0);
+            var unmapped = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(member => member.GetIndexParameters().Length == 0 && !ScalarMemberDiscovery.IsScalar(member.PropertyType))
+                .Concat<MemberInfo>(type.GetFields(BindingFlags.Public | BindingFlags.Instance))
+                .FirstOrDefault();
             if (unmapped is not null)
             {
                 throw new InvalidOperationException(
-                    $"Member '{type.Name}.{unmapped.Name}' of the union mapped by {property} has type " +
-                    $"'{unmapped.PropertyType}', which cannot be stored in a column.");
+                    $"Member '{type.Name}.{unmapped.Name}' of the union mapped by {property} cannot be stored in a " +
+                    "column: only properties of a simple type can.");
             }
         }
 

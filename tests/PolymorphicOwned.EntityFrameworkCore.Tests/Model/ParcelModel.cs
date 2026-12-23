@@ -235,6 +235,27 @@ public union Source(Source.Web)
     }
 }
 
+public union Limit(Limit.Daily)
+{
+    public sealed record Daily
+    {
+        public required int Count;
+    }
+}
+
+public union Rebate(Rebate.Fixed)
+{
+    public sealed record Fixed
+    {
+        public Fixed(int cents)
+        {
+            Cents = cents;
+        }
+
+        public int? Cents { get; init; }
+    }
+}
+
 public sealed class Badge
 {
     public int Id { get; set; }
@@ -246,6 +267,10 @@ public sealed class Badge
 
 public class Crate
 {
+#pragma warning disable CS0169
+    private readonly string? _kind;
+#pragma warning restore CS0169
+
     public int Id { get; set; }
 
     public required Flat Fee { get; set; }
@@ -265,5 +290,9 @@ public sealed class Tariff
     public required Weight Weight { get; set; }
 
     public required Source Source { get; set; }
+
+    public required Limit Limit { get; set; }
+
+    public required Rebate Discount { get; set; }
 }
 #endif

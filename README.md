@@ -175,7 +175,7 @@ modelBuilder.Entity<Parcel>().OwnsPolymorphic(p => p.Fee, poly =>
 With snake_case naming this maps to `fee_type varchar(16) not null`, `price numeric(12,10) not null`,
 `insured boolean null` and `weekend boolean null`. A collapsed member is `NOT NULL` when every case
 has it, it is non-nullable, and the union property is not nullable. Members declared on the union
-itself are not columns. Only public properties of a case are stored, not fields or internal members.
+itself are not columns. Internal members of a case are not stored.
 
 **A nullable union** (`DeliveryFee?`) needs no extra configuration: `null` is stored as all-null
 columns, and every column is nullable.

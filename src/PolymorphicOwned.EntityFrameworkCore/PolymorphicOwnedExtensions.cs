@@ -19,7 +19,7 @@ public static class PolymorphicOwnedExtensions
     // Stateless interceptors, shared across every options instance so EF can reuse its internal
     // service-provider cache (distinct instances would defeat it and trip ManyServiceProvidersCreated).
     private static readonly PolymorphicMaterializationInterceptor MaterializationInterceptor = new();
-    private static readonly PolymorphicSaveChangesInterceptor SaveChangesInterceptor = new();
+    internal static readonly PolymorphicSaveChangesInterceptor SaveChangesInterceptor = new();
     private static readonly PolymorphicProjectionInterceptor ProjectionInterceptor = new();
 
     /// <summary>

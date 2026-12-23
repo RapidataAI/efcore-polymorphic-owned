@@ -43,7 +43,9 @@ internal sealed class SubtypeMapping
         .Select(binding => binding.MemberName);
 
     /// <summary>Whether every constructor takes a value that is not stored, so that value is lost on read.</summary>
-    public bool NeedsUnstoredValue => _constructor is null && FindParameterlessConstructor(ClrType) is null;
+    public bool NeedsUnstoredValue => _constructor is null
+        || _constructor.GetParameters().Zip(_constructorParameters)
+            .Any(pair => !pair.First.ParameterType.IsAssignableFrom(pair.Second.MemberType));
 
     /// <summary>The shadow property backing a CLR member of this subtype, or null if not flattened.</summary>
     public string? ShadowNameForMember(string memberName)
@@ -131,11 +133,15 @@ internal sealed class SubtypeMapping
         var writable = bindingsByMember.Values.Where(b => b.CanWrite).ToArray();
 
         // A parameterless constructor + writable members is the simplest, most predictable path.
-        var parameterless = FindParameterlessConstructor(clrType);
+        var parameterless = clrType.GetConstructor(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
+            binder: null,
+            Type.EmptyTypes,
+            modifiers: null);
 
         if (parameterless is not null && writable.Length == bindingsByMember.Count)
         {
-            return (null, Array.Empty<MemberBinding>(), writable);
+            return (parameterless, Array.Empty<MemberBinding>(), writable);
         }
 
         // Otherwise pick the greediest constructor whose parameters all match a member by name.
@@ -156,21 +162,9 @@ internal sealed class SubtypeMapping
             return (candidate, ctorParams, remaining);
         }
 
-        if (parameterless is not null)
-        {
-            return (null, Array.Empty<MemberBinding>(), writable);
-        }
-
         // No usable constructor: uninitialized object + backing-field writes.
         return (null, Array.Empty<MemberBinding>(), writable);
     }
-
-    private static ConstructorInfo? FindParameterlessConstructor(Type clrType) =>
-        clrType.GetConstructor(
-            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance,
-            binder: null,
-            Type.EmptyTypes,
-            modifiers: null);
 
     private static MemberBinding? FindBinding(IReadOnlyDictionary<string, MemberBinding> bindings, string name)
     {

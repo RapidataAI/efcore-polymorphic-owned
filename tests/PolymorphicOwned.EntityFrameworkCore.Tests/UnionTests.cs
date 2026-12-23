@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Migrations;
 using PolymorphicOwned.EntityFrameworkCore.Configuration;
+using PolymorphicOwned.EntityFrameworkCore.Interceptors;
 using PolymorphicOwned.EntityFrameworkCore.Tests.Infrastructure;
 using PolymorphicOwned.EntityFrameworkCore.Tests.Model;
 using Shouldly;
@@ -193,6 +194,12 @@ public sealed class UnionTests : DatabaseTestBase
             .UseSnakeCaseNamingConvention()
             .Options);
 
+        await using var partial = new ParcelContext(new DbContextOptionsBuilder<ParcelContext>()
+            .UseNpgsql(configured.Database.GetConnectionString())
+            .AddInterceptors(new PolymorphicMaterializationInterceptor())
+            .Options);
+
+        await ShouldNameTheMissingCall(() => partial.Parcels.ToListAsync());
         await ShouldNameTheMissingCall(() => ctx.Parcels.ToListAsync());
         await ShouldNameTheMissingCall(() => ctx.Parcels.AsNoTracking().ToListAsync());
         await ShouldNameTheMissingCall(() => ctx.Parcels.Select(p => p.Fee).ToListAsync());
@@ -386,6 +393,9 @@ public sealed class UnionTests : DatabaseTestBase
         Should.Throw<InvalidOperationException>(() =>
                 ignored.OwnsPolymorphic(b => b.Fee, poly => poly.HasCase<Flat.Rate>("rate")))
             .Message.ShouldContain("needs a property 'Text'");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Crate>()
+                .OwnsPolymorphic(c => c.Fee, poly => poly.HasDiscriminatorColumn("_kind").HasCase<Flat.Rate>("rate")))
+            .Message.ShouldContain("needs a property '_kind'");
         Should.Throw<InvalidOperationException>(() =>
                 hierarchy.Entity<Crate>().OwnsPolymorphic(c => c.Fee, poly => poly.HasCase<Flat.Rate>("rate")))
             .Message.ShouldContain("needs a property 'Text'");
@@ -403,6 +413,12 @@ public sealed class UnionTests : DatabaseTestBase
         Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
                 .OwnsPolymorphic(t => t.Source, poly => poly.HasCase<Source.Web>("web")))
             .Message.ShouldContain("'Web.Url' of the union mapped by 'Tariff.Source'");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Limit, poly => poly.HasCase<Limit.Daily>("daily")))
+            .Message.ShouldContain("'Daily.Count' of the union mapped by 'Tariff.Limit'");
+        Should.Throw<InvalidOperationException>(() => new ModelBuilder().Entity<Tariff>()
+                .OwnsPolymorphic(t => t.Discount, poly => poly.HasCase<Rebate.Fixed>("fixed")))
+            .Message.ShouldContain("'Fixed' of union 'Tariff.Discount' takes a constructor value that is not stored");
     }
 
     [Fact]

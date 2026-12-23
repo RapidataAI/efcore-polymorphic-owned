@@ -51,7 +51,7 @@ internal sealed class PolymorphicMappingDescriptor
 
     public bool IsUnionOn(Type entityType) =>
         ResolveType(OwnerType) is var owner
-        && owner.IsAssignableFrom(entityType)
+        && (owner.IsAssignableFrom(entityType) || entityType.IsAssignableFrom(owner))
         && owner.GetProperty(Navigation)!.PropertyType.IsValueType;
 
     public PolymorphicMapping ToRuntime(IReadOnlyModel model)
