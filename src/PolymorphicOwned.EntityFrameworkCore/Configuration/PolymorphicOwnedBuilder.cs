@@ -193,7 +193,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
     private void RejectSilentlyIgnoredConfiguration(EntityTypeBuilder ownerBuilder, MappingPlan plan)
     {
         var property = $"'{ownerBuilder.Metadata.ClrType.Name}.{Navigation.Name}'";
-        foreach (var subtype in plan.Subtypes.Select(s => s.ToRuntime()))
+        foreach (var subtype in plan.Subtypes.Select(s => s.ToRuntime(isUnion: true)))
         {
             if (subtype.MembersLostOnRead.FirstOrDefault() is { } lost)
             {

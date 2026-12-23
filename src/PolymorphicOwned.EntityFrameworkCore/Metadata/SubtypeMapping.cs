@@ -63,7 +63,8 @@ internal sealed class SubtypeMapping
     public static SubtypeMapping Create(
         Type clrType,
         string discriminatorValue,
-        IReadOnlyDictionary<string, string> memberToShadow)
+        IReadOnlyDictionary<string, string> memberToShadow,
+        bool isUnion)
     {
         var bindingsByMember = memberToShadow.Keys.ToDictionary(
             memberName => memberName,
@@ -75,7 +76,7 @@ internal sealed class SubtypeMapping
             kvp => bindingsByMember[kvp.Key],
             StringComparer.Ordinal);
 
-        var (ctor, ctorParams, remaining) = PlanActivation(clrType, bindingsByMember);
+        var (ctor, ctorParams, remaining) = PlanActivation(clrType, bindingsByMember, isUnion);
 
         return new SubtypeMapping(clrType, discriminatorValue, shadowToMember, ctor, ctorParams, remaining);
     }
@@ -127,7 +128,8 @@ internal sealed class SubtypeMapping
 
     private static (ConstructorInfo?, MemberBinding[], MemberBinding[]) PlanActivation(
         Type clrType,
-        IReadOnlyDictionary<string, MemberBinding> bindingsByMember)
+        IReadOnlyDictionary<string, MemberBinding> bindingsByMember,
+        bool isUnion)
     {
         var writable = bindingsByMember.Values.Where(b => b.CanWrite).ToArray();
 
@@ -140,16 +142,17 @@ internal sealed class SubtypeMapping
 
         if (parameterless is not null && writable.Length == bindingsByMember.Count)
         {
-            return (parameterless, Array.Empty<MemberBinding>(), writable);
+            // Class hierarchies never ran it, and existing constructors may not expect to run on every read.
+            return (isUnion ? parameterless : null, Array.Empty<MemberBinding>(), writable);
         }
 
-        // Otherwise pick the greediest constructor whose parameters all match a member by name, and by type if one does.
+        // Otherwise pick the greediest constructor whose parameters all match a member by name; for unions, one that takes the members' types.
         var (candidate, ctorParams) = clrType
             .GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
             .Select(c => (Constructor: c, Members: c.GetParameters()
                 .Select(p => FindBinding(bindingsByMember, p.Name ?? string.Empty)).OfType<MemberBinding>().ToArray()))
             .Where(c => c.Members.Length == c.Constructor.GetParameters().Length)
-            .OrderByDescending(c => AcceptsMemberTypes(c.Constructor, c.Members))
+            .OrderByDescending(c => isUnion && AcceptsMemberTypes(c.Constructor, c.Members))
             .ThenByDescending(c => c.Members.Length)
             .FirstOrDefault();
 

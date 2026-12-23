@@ -43,6 +43,23 @@ public sealed class EdgeCaseTests(PostgresFixture postgres) : DatabaseTestBase(p
     }
 
     [Fact]
+    public async Task Class_subtype_is_read_through_its_greediest_constructor()
+    {
+        var options = BuildSqlite<SpanContext>();
+        await using (var ctx = new SpanContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Add(new SpanOwner { Span = new BoundedSpan(5, 10) });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var read = new SpanContext(options);
+        var span = (await read.Set<SpanOwner>().SingleAsync()).Span.ShouldBeOfType<BoundedSpan>();
+        span.Lower.ShouldBe(5);
+        span.Upper.ShouldBe(10);
+    }
+
+    [Fact]
     public async Task Shared_member_round_trips_for_both_layouts()
     {
         foreach (var backend in Backends<GadgetContext>())

@@ -86,11 +86,7 @@ public sealed class PolymorphicUnionBuilder<TUnion>
                     $"Add HasCase<{type.Name}>(...).");
             }
 
-            var unmapped = type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .Where(member => member.GetIndexParameters().Length == 0
-                    && (!member.CanRead || !ScalarMemberDiscovery.IsScalar(member.PropertyType)))
-                .Concat<MemberInfo>(type.GetFields(BindingFlags.Public | BindingFlags.Instance))
-                .FirstOrDefault();
+            var unmapped = ScalarMemberDiscovery.FindUnsupported(type);
             if (unmapped is not null)
             {
                 throw new InvalidOperationException(
