@@ -26,6 +26,18 @@ public sealed class BoundedSpan : ISpan
     public int? Upper { get; private set; }
 }
 
+public sealed class OpenSpan : ISpan
+{
+    public OpenSpan()
+    {
+        ConstructorRan = true;
+    }
+
+    public int Start { get; set; }
+
+    internal bool ConstructorRan { get; }
+}
+
 public sealed class SpanOwner
 {
     public int Id { get; set; }
@@ -37,5 +49,9 @@ public sealed class SpanContext(DbContextOptions<SpanContext> options) : DbConte
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.Entity<SpanOwner>()
-            .OwnsPolymorphic(o => o.Span, poly => poly.HasDerivedType<BoundedSpan>("bounded"));
+            .OwnsPolymorphic(o => o.Span, poly =>
+            {
+                poly.HasDerivedType<BoundedSpan>("bounded");
+                poly.HasDerivedType<OpenSpan>("open");
+            });
 }

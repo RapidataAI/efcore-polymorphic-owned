@@ -43,20 +43,25 @@ public sealed class EdgeCaseTests(PostgresFixture postgres) : DatabaseTestBase(p
     }
 
     [Fact]
-    public async Task Class_subtype_is_read_through_its_greediest_constructor()
+    public async Task Class_subtypes_are_constructed_as_before_unions()
     {
         var options = BuildSqlite<SpanContext>();
         await using (var ctx = new SpanContext(options))
         {
             await ctx.Database.EnsureCreatedAsync();
             ctx.Add(new SpanOwner { Span = new BoundedSpan(5, 10) });
+            ctx.Add(new SpanOwner { Span = new OpenSpan { Start = 3 } });
             await ctx.SaveChangesAsync();
         }
 
         await using var read = new SpanContext(options);
-        var span = (await read.Set<SpanOwner>().SingleAsync()).Span.ShouldBeOfType<BoundedSpan>();
-        span.Lower.ShouldBe(5);
-        span.Upper.ShouldBe(10);
+        var spans = await read.Set<SpanOwner>().Select(o => o.Span).ToListAsync();
+        var bounded = spans.OfType<BoundedSpan>().ShouldHaveSingleItem();
+        bounded.Lower.ShouldBe(5);
+        bounded.Upper.ShouldBe(10);
+        var open = spans.OfType<OpenSpan>().ShouldHaveSingleItem();
+        open.Start.ShouldBe(3);
+        open.ConstructorRan.ShouldBeFalse();
     }
 
     [Fact]

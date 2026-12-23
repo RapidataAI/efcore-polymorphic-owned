@@ -330,4 +330,33 @@ public sealed class LabelledParcelContext : DbContext
             .Ignore(p => p.Label)
             .OwnsPolymorphic(p => p.Fee, poly => poly.HasCase<Flat.Rate>("rate"));
 }
+
+public class Vehicle
+{
+    public int Id { get; set; }
+}
+
+public sealed class Truck : Vehicle
+{
+    public required DeliveryFee Fee { get; set; }
+}
+
+public sealed class VehicleContext : DbContext
+{
+    public VehicleContext(DbContextOptions<VehicleContext> options)
+        : base(options)
+    {
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Vehicle>();
+        modelBuilder.Entity<Truck>().OwnsPolymorphic(t => t.Fee, poly =>
+        {
+            poly.HasCase<DeliveryFee.Standard>("standard");
+            poly.HasCase<DeliveryFee.Express>("express");
+            poly.CollapseSharedMembers();
+        });
+    }
+}
 #endif

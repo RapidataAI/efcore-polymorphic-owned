@@ -34,7 +34,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
 
     internal IEnumerable<Type> SubtypeTypes => _subtypes.Select(s => s.Type);
 
-    private bool IsUnion => Navigation.PropertyType.IsValueType;
+    private bool IsUnion => PolymorphicMapping.IsUnionProperty(Navigation);
 
     /// <summary>
     /// Sets the discriminator column/property name. Defaults to <c>&lt;property&gt;_type</c>
@@ -303,7 +303,7 @@ public sealed class PolymorphicOwnedBuilder<TValue>
         {
             shadowProperties = shadowProperties
                 .Select(shadow => shadow.Members.Count(ScalarMemberDiscovery.IsNonNullable) == discovered.Count
-                    ? shadow with { ClrType = shadow.Members[0].PropertyType, IsRequired = true }
+                    ? shadow with { IsRequired = true }
                     : shadow)
                 .ToArray();
         }

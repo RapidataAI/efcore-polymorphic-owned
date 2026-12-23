@@ -127,7 +127,8 @@ marker is stored in the annotation: a mapped property of a value type is always 
 Unlike class hierarchies, unions are strict: a stored value that does not fit throws instead of
 becoming `null` or a default. The set of cases is closed and known to the compiler, so such a row is an
 error. For the same reason a column that every case fills can be `NOT NULL`. Class hierarchies keep
-their lenient behaviour, because existing consumers may depend on it.
+their lenient behaviour, because existing consumers may depend on it. For the same reason only unions run
+a parameterless constructor when read, and prefer a constructor that takes the members' own types.
 
 A missing `UsePolymorphicOwned()` must fail too, but model configuration cannot see the context options.
 The first union mapping therefore subscribes to EF Core's public diagnostic events for query

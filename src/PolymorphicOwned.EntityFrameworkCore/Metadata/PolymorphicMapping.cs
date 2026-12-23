@@ -47,7 +47,9 @@ internal sealed class PolymorphicMapping
     /// <summary>
     /// Whether the property is a C# union. The only value types that can be mapped are unions.
     /// </summary>
-    public bool IsUnion => _navigation.PropertyType.IsValueType;
+    public bool IsUnion => IsUnionProperty(_navigation);
+
+    public static bool IsUnionProperty(PropertyInfo navigation) => navigation.PropertyType.IsValueType;
 
     public string DiscriminatorPropertyName { get; }
 

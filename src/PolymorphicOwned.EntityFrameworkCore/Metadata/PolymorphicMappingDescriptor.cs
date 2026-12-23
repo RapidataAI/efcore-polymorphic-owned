@@ -52,7 +52,7 @@ internal sealed class PolymorphicMappingDescriptor
     public bool IsUnionOn(Type entityType) =>
         ResolveType(OwnerType) is var owner
         && (owner.IsAssignableFrom(entityType) || entityType.IsAssignableFrom(owner))
-        && owner.GetProperty(Navigation)!.PropertyType.IsValueType;
+        && PolymorphicMapping.IsUnionProperty(owner.GetProperty(Navigation)!);
 
     public PolymorphicMapping ToRuntime(IReadOnlyModel model)
     {
@@ -61,7 +61,7 @@ internal sealed class PolymorphicMappingDescriptor
             ?? throw new InvalidOperationException(
                 $"Polymorphic navigation '{Navigation}' not found on '{ownerType}'.");
 
-        var subtypes = Subtypes.Select(s => s.ToRuntime(navigation.PropertyType.IsValueType)).ToArray();
+        var subtypes = Subtypes.Select(s => s.ToRuntime(PolymorphicMapping.IsUnionProperty(navigation))).ToArray();
 
         var columnNames = model.GetEntityTypes()
             .Where(e => e.ClrType == ownerType)

@@ -303,6 +303,31 @@ public sealed class UnionTests : DatabaseTestBase
     }
 
     [Fact]
+    public async Task Rejects_a_missing_shared_value_on_a_derived_entity()
+    {
+        foreach (var backend in Backends<VehicleContext>())
+        {
+            await using (var ctx = backend.NewContext())
+            {
+                await ctx.Database.EnsureCreatedAsync();
+                ctx.AddRange(new Vehicle(), new Truck { Fee = ExpressFee });
+                await ctx.SaveChangesAsync();
+            }
+
+            await using var read = backend.NewContext();
+            (await read.Set<Truck>().SingleAsync()).Fee.Value.ShouldBe(ExpressFee, backend.Name);
+
+            // The other entity types of the table make the column nullable, so the provider does not object.
+            await read.Set<Truck>().ExecuteUpdateAsync(set => set.SetProperty(t => EF.Property<decimal?>(t, "Price"), (decimal?)null));
+            await using var broken = backend.NewContext();
+            (await Should.ThrowAsync<InvalidOperationException>(() => broken.Set<Truck>().ToListAsync()))
+                .Message.ShouldContain("member 'Express.Price' is not nullable");
+            (await Should.ThrowAsync<InvalidOperationException>(() => broken.Set<Truck>().Select(t => t.Fee).ToListAsync()))
+                .Message.ShouldContain("member 'Express.Price' is not nullable");
+        }
+    }
+
+    [Fact]
     public async Task Reads_a_union_declared_on_a_base_entity()
     {
         var options = BuildSqlite<FragileParcelContext>();
