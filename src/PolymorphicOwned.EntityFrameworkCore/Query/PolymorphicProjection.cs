@@ -16,7 +16,11 @@ public static class PolymorphicProjection
     /// <summary>Registers a mapping for projection and returns the stable id used in the rewrite.</summary>
     internal static string Register(PolymorphicMapping mapping)
     {
-        var id = $"{mapping.OwnerClrType.FullName}|{mapping.NavigationName}";
+        // Contexts can map the same property differently, so the id includes the column layout.
+        var layout = mapping.Subtypes.Select(s => $"{s.ClrType.FullName}:{s.DiscriminatorValue}:" +
+            string.Join(",", s.ShadowToMember.Select(column => $"{column.Value.MemberName}={column.Key}={mapping.ColumnNameOf(column.Key)}")));
+        var id = $"{mapping.OwnerClrType.FullName}|{mapping.NavigationName}|{mapping.IsRequired}|" +
+            $"{mapping.ColumnNameOf(mapping.DiscriminatorPropertyName)}|{string.Join("|", layout)}";
         Registry[id] = new Entry(mapping, mapping.AllShadowPropertyNames.ToArray());
         return id;
     }
@@ -29,13 +33,7 @@ public static class PolymorphicProjection
     public static object? Rebuild(string mappingId, string? discriminator, object?[] values)
     {
         var entry = Registry[mappingId];
-        var subtype = entry.Mapping.ResolveByDiscriminator(discriminator);
-        if (subtype is null)
-        {
-            return null;
-        }
-
-        return subtype.Materialize(shadowName =>
+        return entry.Mapping.Reconstruct(discriminator, shadowName =>
         {
             var index = Array.IndexOf(entry.Order, shadowName);
             return index >= 0 ? values[index] : null;

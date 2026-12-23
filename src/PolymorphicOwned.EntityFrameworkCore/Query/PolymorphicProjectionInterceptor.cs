@@ -66,7 +66,7 @@ public sealed class PolymorphicProjectionInterceptor : IQueryExpressionIntercept
         {
             // owner.Nav is TSub -> discriminator == "<value>".
             if (node.NodeType == ExpressionType.TypeIs
-                && node.Expression is MemberExpression { Member: PropertyInfo navProperty, Expression: { } ownerExpression }
+                && StripUnionValue(node.Expression) is MemberExpression { Member: PropertyInfo navProperty, Expression: { } ownerExpression }
                 && ResolveMapping(ownerExpression.Type, navProperty.Name) is { } mapping
                 && mapping.FindSubtype(node.TypeOperand) is { } subtype)
             {
@@ -97,7 +97,7 @@ public sealed class PolymorphicProjectionInterceptor : IQueryExpressionIntercept
                 navigation = innerCast.Operand;
             }
 
-            if (navigation is not MemberExpression { Member: PropertyInfo navProperty, Expression: { } ownerExpression }
+            if (StripUnionValue(navigation) is not MemberExpression { Member: PropertyInfo navProperty, Expression: { } ownerExpression }
                 || ResolveMapping(ownerExpression.Type, navProperty.Name) is not { } mapping
                 || mapping.FindSubtype(cast.Type) is not { } subtype
                 || subtype.ShadowNameForMember(member.Name) is not { } shadowName)
@@ -115,6 +115,17 @@ public sealed class PolymorphicProjectionInterceptor : IQueryExpressionIntercept
             // Preserve the member's declared (non-nullable) type so surrounding operators stay valid.
             column = shadowType == node.Type ? read : Expression.Convert(read, node.Type);
             return true;
+        }
+
+        // owner.Nav.Value (and owner.Nav.Value.Value for a nullable union) -> owner.Nav.
+        private static Expression StripUnionValue(Expression expression)
+        {
+            while (expression is MemberExpression { Member.Name: "Value", Expression: { Type.IsValueType: true } inner })
+            {
+                expression = inner;
+            }
+
+            return expression;
         }
 
         private UnaryExpression BuildReconstruction(Expression owner, PolymorphicMapping mapping, Type resultType)

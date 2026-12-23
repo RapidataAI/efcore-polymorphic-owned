@@ -1,6 +1,8 @@
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace PolymorphicOwned.EntityFrameworkCore.Metadata;
 
@@ -43,24 +45,40 @@ internal sealed class PolymorphicMappingDescriptor
     [JsonPropertyName("subtypes")]
     public List<SubtypeDescriptor> Subtypes { get; set; } = new();
 
-    public PolymorphicMapping ToRuntime()
+    [JsonIgnore]
+    public IEnumerable<string> PropertyNames =>
+        Subtypes.SelectMany(s => s.Members).Select(m => m.Shadow).Append(DiscriminatorProperty);
+
+    public bool IsUnionOn(Type entityType) =>
+        ResolveType(OwnerType) is var owner
+        && (owner.IsAssignableFrom(entityType) || entityType.IsAssignableFrom(owner))
+        && PolymorphicMapping.IsUnionProperty(owner.GetProperty(Navigation)!);
+
+    public PolymorphicMapping ToRuntime(IReadOnlyModel model)
     {
         var ownerType = ResolveType(OwnerType);
         var navigation = ownerType.GetProperty(Navigation)
             ?? throw new InvalidOperationException(
                 $"Polymorphic navigation '{Navigation}' not found on '{ownerType}'.");
 
-        var subtypes = Subtypes
-            .Select(s => SubtypeMapping.Create(
-                ResolveType(s.ClrType),
-                s.Discriminator,
-                s.Members.ToDictionary(m => m.Member, m => m.Shadow, StringComparer.Ordinal)))
-            .ToArray();
+        var subtypes = Subtypes.Select(s => s.ToRuntime(PolymorphicMapping.IsUnionProperty(navigation))).ToArray();
 
-        return new PolymorphicMapping(ownerType, navigation, Required, DiscriminatorProperty, subtypes);
+        var columnNames = model.GetEntityTypes()
+            .Where(e => e.ClrType == ownerType)
+            .SelectMany(e => e.GetProperties())
+            .GroupBy(p => p.Name, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First().GetColumnName(), StringComparer.Ordinal);
+
+        return new PolymorphicMapping(
+            ownerType,
+            navigation,
+            Required,
+            DiscriminatorProperty,
+            subtypes,
+            shadowName => columnNames.GetValueOrDefault(shadowName, shadowName));
     }
 
-    private static Type ResolveType(string assemblyQualifiedName) =>
+    internal static Type ResolveType(string assemblyQualifiedName) =>
         Type.GetType(assemblyQualifiedName, throwOnError: true)!;
 }
 
@@ -74,6 +92,12 @@ internal sealed class SubtypeDescriptor
 
     [JsonPropertyName("members")]
     public List<MemberDescriptor> Members { get; set; } = new();
+
+    public SubtypeMapping ToRuntime(bool isUnion) => SubtypeMapping.Create(
+        PolymorphicMappingDescriptor.ResolveType(ClrType),
+        Discriminator,
+        Members.ToDictionary(m => m.Member, m => m.Shadow, StringComparer.Ordinal),
+        isUnion);
 }
 
 internal sealed class MemberDescriptor

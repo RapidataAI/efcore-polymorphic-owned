@@ -135,19 +135,97 @@ The `orders` table ends up with exactly these columns — no separate table, no 
 registered as shadow properties, so they appear in migrations and the model snapshot exactly like
 hand-written columns.
 
+## C# unions (.NET 11)
+
+EF Core 11 [cannot map C# unions](https://github.com/dotnet/efcore/issues/36375). On `net11.0`,
+`OwnsPolymorphic` also accepts a union property:
+
+```csharp
+public union DeliveryFee(DeliveryFee.Standard, DeliveryFee.Express)
+{
+    public sealed record Standard
+    {
+        public required decimal Price { get; init; }
+        public required bool Insured { get; init; }
+    }
+
+    public sealed record Express
+    {
+        public required decimal Price { get; init; }
+        public required bool Weekend { get; init; }
+    }
+}
+
+public sealed class Parcel
+{
+    public int Id { get; set; }
+    public required DeliveryFee Fee { get; set; }
+}
+
+modelBuilder.Entity<Parcel>().OwnsPolymorphic(p => p.Fee, poly =>
+{
+    poly.HasDiscriminatorColumn("fee_type", maxLength: 16);
+    poly.HasCase<DeliveryFee.Standard>("standard");
+    poly.HasCase<DeliveryFee.Express>("express");
+    poly.CollapseSharedMembers();
+    poly.Property((DeliveryFee.Standard fee) => fee.Price).HasPrecision(12, 10);
+});
+```
+
+With snake_case naming this maps to `fee_type varchar(16) not null`, `price numeric(12,10) not null`,
+`insured boolean null` and `weekend boolean null`. A collapsed member is `NOT NULL` when every case
+has it, it is non-nullable, and the union property is not nullable. Members declared on the union
+itself are not columns. Internal members of a case are not stored.
+
+**A nullable union** (`DeliveryFee?`) needs no extra configuration: `null` is stored as all-null
+columns, and every column is nullable.
+
+**Unions are strict.** Nothing falls back to `null`, `0` or `false`:
+
+| When | What throws |
+|------|-------------|
+| Building the model | A case is not registered, a registered type is not a case, a case is not a concrete class, a case has a member that cannot be a column, `Property(...)` selects something that is not a column, a collapsed column gets different settings through different cases, a case member could be stored but not read back (a computed property; make it a method), a case takes a constructor value that is not stored, or a case member or the discriminator has the same name as another property of the entity. |
+| Reading | An unknown discriminator, a null discriminator for a non-nullable property or beside stored values, or a null column for a non-nullable member of the stored case. The message names the entity type, property and column. With `EnableSensitiveDataLogging()` it also names the row's key when an entity is read. |
+| Saving | A union without a case (`default`), a type derived from a case, or `null` in a non-nullable member. |
+| Reading or saving | The context maps a union, but its options lack `UsePolymorphicOwned()`. Any query or save on that context fails. Design-time tools such as `dotnet ef migrations add` still work. |
+
+If a column that the model declares `NOT NULL` contains `NULL` anyway (the table differs from the
+model), the database provider throws before this library sees the row. With Npgsql, its message names the column;
+`EnableDetailedErrors()` adds the entity type and property when an entity is read.
+
+The check for `UsePolymorphicOwned()` is set up in `OnModelCreating`, so it does not cover a compiled model (`dotnet ef dbcontext optimize`).
+
+**Querying.** C# does not allow `p.Fee is DeliveryFee.Express` or a cast of the union in an expression
+tree, so go through `Value`:
+
+```csharp
+.Where(p => p.Fee.Value is DeliveryFee.Express)
+.Where(p => ((DeliveryFee.Express)p.Fee.Value!).Weekend)
+.OrderBy(p => EF.Property<decimal>(p, "Price"))   // a collapsed member, whatever the case
+.Select(p => p.Fee)                               // rebuilt on the client, only its columns are read
+```
+
+For a nullable union, write `p.Fee!.Value.Value`. A cast alone does not restrict the case when the
+member is collapsed, because the cases share the column; add an `is` check for that. Other uses of
+the union in a filter or sort, such as a computed `p.Fee.Price`, cannot run in the database, so EF
+Core throws. Selecting a single case member reads its column as it is, without the checks above.
+
 ## Configuration reference
 
 | Call | Effect |
 |------|--------|
 | `HasDerivedType<T>("value")` | Registers a concrete subtype and its discriminator value. Required (at least one). |
-| `HasDiscriminatorColumn("name")` | Discriminator column name. Default: `<property>_type`. |
-| `Property(r => ((T)r).Member).HasColumnName("col")` | Override the column for a subtype member. |
-| `IsRequired(bool)` / `IsOptional()` | Whether the owner always has a value. Default: required. |
+| `HasCase<T>("value")` | Unions: registers a case and its discriminator value. Required for every case. |
+| `HasDiscriminatorColumn("name")` | Discriminator column name. Default: `<property>_type`. Unions also take `maxLength`. |
+| `Property(r => ((T)r).Member)` | Selects the column of a subtype member. |
+| `Property((T c) => c.Member)` | Unions: selects the column of a case member. |
+| `.HasColumnName("col")` / `.HasPrecision(p, s)` / `.HasMaxLength(n)` | Configures the selected column. For a collapsed member, once is enough. |
+| `IsRequired(bool)` / `IsOptional()` | Whether the owner always has a value. Default: required. Unions use the nullability of the property instead. |
 | `CollapseSharedMembers()` | Members that share a name **and** type across subtypes collapse to one column. |
 
 **Nullability.** The owner is required by default (the discriminator column is `NOT NULL`); mark it
 `IsOptional()` to allow a null value object. Subtype-specific columns are always nullable, since only
-one subtype's columns are populated per row.
+one subtype's columns are populated per row (for unions, see [above](#c-unions-net-11)).
 
 **Shared members.** By default a member that appears on more than one subtype maps to
 subtype-qualified columns (`PercentageDiscount_Foo`, `FixedAmountDiscount_Foo`). Call
@@ -231,6 +309,22 @@ running arbitrary logic on the *reconstructed* object inside the query — a met
 member access without a cast (the base type has no members) — because the object only exists after
 materialization. Access via the subtype cast (translated) or project the object and operate on it in
 memory.
+
+## Limitations
+
+The mapped value is not an EF property. EF only sees the flattened columns, which are written from the
+value on `SaveChanges`. So these EF calls do not touch the value itself:
+
+- `context.Entry(tracked).CurrentValues.SetValues(other)` does not copy it. Assign it as well:
+  `tracked.Fee = other.Fee`.
+- `context.Entry(tracked).Reload()` does not refresh it, and the next `SaveChanges` writes the old
+  value back. Query the entity again in a new context instead.
+- `ExecuteUpdate` cannot set it. Set the columns with `EF.Property<T>(p, "Price")`.
+- `HasData` does not store it. Seed the columns through an anonymous object instead.
+
+The members and discriminator of a union need names that nothing else uses on the entity, its base
+types or its derived types. The check only sees what is configured before the union, so register derived
+entity types first. So an entity can hold two unions only if their case members differ in name.
 
 ## Non-goals
 

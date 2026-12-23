@@ -19,6 +19,20 @@ public sealed class PolymorphicMemberBuilder
         _override.ColumnName = columnName;
         return this;
     }
+
+    /// <summary>Sets the maximum length of the column.</summary>
+    public PolymorphicMemberBuilder HasMaxLength(int maxLength)
+    {
+        _override.MaxLength = maxLength;
+        return this;
+    }
+
+    /// <summary>Sets the precision and scale of the column.</summary>
+    public PolymorphicMemberBuilder HasPrecision(int precision, int? scale = null)
+    {
+        _override.Precision = (precision, scale);
+        return this;
+    }
 }
 
 /// <summary>Mutable record of a per-member column override, keyed by (subtype, member name).</summary>
@@ -29,4 +43,8 @@ internal sealed class MemberOverride
     public required string MemberName { get; init; }
 
     public string? ColumnName { get; set; }
+
+    public int? MaxLength { get; set; }
+
+    public (int Precision, int? Scale)? Precision { get; set; }
 }

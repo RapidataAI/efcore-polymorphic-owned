@@ -1,5 +1,8 @@
 using System.Linq.Expressions;
 using System.Reflection;
+#if NET11_0_OR_GREATER
+using System.Runtime.CompilerServices;
+#endif
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using PolymorphicOwned.EntityFrameworkCore.Configuration;
@@ -16,7 +19,7 @@ public static class PolymorphicOwnedExtensions
     // Stateless interceptors, shared across every options instance so EF can reuse its internal
     // service-provider cache (distinct instances would defeat it and trip ManyServiceProvidersCreated).
     private static readonly PolymorphicMaterializationInterceptor MaterializationInterceptor = new();
-    private static readonly PolymorphicSaveChangesInterceptor SaveChangesInterceptor = new();
+    internal static readonly PolymorphicSaveChangesInterceptor SaveChangesInterceptor = new();
     private static readonly PolymorphicProjectionInterceptor ProjectionInterceptor = new();
 
     /// <summary>
@@ -41,6 +44,47 @@ public static class PolymorphicOwnedExtensions
         polyBuilder.Apply(builder);
         return builder;
     }
+
+#if NET11_0_OR_GREATER
+    /// <summary>
+    /// Maps a C# union to a discriminator column plus the scalar members of its cases on the owner's
+    /// table. Unlike class hierarchies, stored values that do not fit the union throw when read.
+    /// </summary>
+    public static EntityTypeBuilder<TEntity> OwnsPolymorphic<TEntity, TUnion>(
+        this EntityTypeBuilder<TEntity> builder,
+        Expression<Func<TEntity, TUnion>> navigation,
+        Action<PolymorphicUnionBuilder<TUnion>> configure)
+        where TEntity : class
+        where TUnion : struct, IUnion =>
+        MapUnion(builder, navigation, configure);
+
+    /// <summary>Maps an optional C# union; <c>null</c> is stored as all-null columns.</summary>
+    public static EntityTypeBuilder<TEntity> OwnsPolymorphic<TEntity, TUnion>(
+        this EntityTypeBuilder<TEntity> builder,
+        Expression<Func<TEntity, TUnion?>> navigation,
+        Action<PolymorphicUnionBuilder<TUnion>> configure)
+        where TEntity : class
+        where TUnion : struct, IUnion =>
+        MapUnion(builder, navigation, configure);
+
+    private static EntityTypeBuilder<TEntity> MapUnion<TEntity, TProperty, TUnion>(
+        EntityTypeBuilder<TEntity> builder,
+        Expression<Func<TEntity, TProperty?>> navigation,
+        Action<PolymorphicUnionBuilder<TUnion>> configure)
+        where TEntity : class
+        where TUnion : struct, IUnion
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(navigation);
+        ArgumentNullException.ThrowIfNull(configure);
+
+        var unionBuilder = new PolymorphicUnionBuilder<TUnion>(ResolveNavigation(navigation));
+        configure(unionBuilder);
+        unionBuilder.Apply(builder);
+        MissingInterceptorGuard.Enable();
+        return builder;
+    }
+#endif
 
     /// <summary>
     /// Registers the interceptors that read, write, and project the flattened polymorphic columns:

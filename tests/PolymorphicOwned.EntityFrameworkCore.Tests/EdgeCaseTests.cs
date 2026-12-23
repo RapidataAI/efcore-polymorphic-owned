@@ -35,6 +35,36 @@ public sealed class EdgeCaseTests(PostgresFixture postgres) : DatabaseTestBase(p
     }
 
     [Fact]
+    public void Collapsed_column_takes_settings_from_any_subtype()
+    {
+        using var ctx = new GadgetCollapsedContext(BuildSqlite<GadgetCollapsedContext>());
+
+        ctx.Model.FindEntityType(typeof(Gadget))!.FindProperty("Value")!.GetMaxLength().ShouldBe(40);
+    }
+
+    [Fact]
+    public async Task Class_subtypes_are_constructed_as_before_unions()
+    {
+        var options = BuildSqlite<SpanContext>();
+        await using (var ctx = new SpanContext(options))
+        {
+            await ctx.Database.EnsureCreatedAsync();
+            ctx.Add(new SpanOwner { Span = new BoundedSpan(5, 10) });
+            ctx.Add(new SpanOwner { Span = new OpenSpan { Start = 3 } });
+            await ctx.SaveChangesAsync();
+        }
+
+        await using var read = new SpanContext(options);
+        var spans = await read.Set<SpanOwner>().Select(o => o.Span).ToListAsync();
+        var bounded = spans.OfType<BoundedSpan>().ShouldHaveSingleItem();
+        bounded.Lower.ShouldBe(5);
+        bounded.Upper.ShouldBe(10);
+        var open = spans.OfType<OpenSpan>().ShouldHaveSingleItem();
+        open.Start.ShouldBe(3);
+        open.ConstructorRan.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Shared_member_round_trips_for_both_layouts()
     {
         foreach (var backend in Backends<GadgetContext>())

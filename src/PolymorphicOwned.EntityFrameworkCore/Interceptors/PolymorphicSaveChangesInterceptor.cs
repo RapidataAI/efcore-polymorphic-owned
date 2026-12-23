@@ -90,10 +90,7 @@ public sealed class PolymorphicSaveChangesInterceptor : ISaveChangesInterceptor
 
         foreach (var shadowName in mapping.AllShadowPropertyNames)
         {
-            var current = subtype.ShadowToMember.TryGetValue(shadowName, out var binding)
-                ? binding.Read(value)
-                : null;
-            entry.Property(shadowName).CurrentValue = current;
+            entry.Property(shadowName).CurrentValue = mapping.ReadMember(subtype, shadowName, value);
         }
     }
 }

@@ -85,8 +85,8 @@ ignored property).
   arbitrary code against the materialized object inside the query is out of scope.
 - Reconstruction uses reflection. Values are read with a cached closed-generic accessor and subtype
   activation is planned once per subtype, but it is reflection nonetheless (not compiled delegates).
-- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means the value
-  object is never populated or persisted.
+- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means a class
+  hierarchy is never populated or persisted, while a union throws (section 5).
 
 ### 4. Projection — `IQueryExpressionInterceptor` (added in 0.2.0)
 
@@ -116,10 +116,25 @@ Both are detected before the projection rewrite so the inner `owner.Nav` isn't t
 reconstruction. What remains out of scope is running logic on the *reconstructed* object in the query
 (method calls, cast-less member access) — that still only exists post-materialization, so the object
 itself is reconstructed only in a final `Select`.
-- Reconstruction uses reflection. Values are read with a cached closed-generic accessor and subtype
-  activation is planned once per subtype, but it is reflection nonetheless (not compiled delegates).
-- Interceptors are registered explicitly via `UsePolymorphicOwned()`; forgetting it means the value
-  object is never populated or persisted.
+
+### 5. C# unions (added in 0.4.0)
+
+Unions reuse all of the above. A union is a struct around one case object, so writing unwraps
+`IUnion.Value`, reading passes the rebuilt case to the union's constructor, and `union.Value` is
+treated as the union in the query rewrites. `PolymorphicUnionBuilder` wraps the existing builder. No
+marker is stored in the annotation: a mapped property of a value type is always a union.
+
+Unlike class hierarchies, unions are strict: a stored value that does not fit throws instead of
+becoming `null` or a default. The set of cases is closed and known to the compiler, so such a row is an
+error. For the same reason a column that every case fills can be `NOT NULL`. Class hierarchies keep
+their lenient behaviour, because existing consumers may depend on it. For the same reason only unions run
+a parameterless constructor when read, and prefer a constructor that takes the members' own types.
+
+A missing `UsePolymorphicOwned()` must fail too, but model configuration cannot see the context options.
+The first union mapping therefore subscribes to EF Core's public diagnostic events for query
+compilation and saving, which are raised without any interceptor, and throws from there. The
+alternatives were worse: replacing the entity's constructor binding needs internal EF Core API, and a
+service property is set to `null` when an entity is detached.
 
 ## Alternatives considered
 
